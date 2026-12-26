@@ -43,14 +43,14 @@ export function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-dvh w-full bg-[#070b14] text-slate-100 relative overflow-x-hidden flex flex-col justify-between">
-        {/* Subtle ambient obsidian backdrop glow */}
+      <div className="min-h-dvh w-full bg-[#F5F0E6] text-[#141413] relative overflow-x-hidden flex flex-col justify-between">
+        {/* Archival paper-grain texture overlay */}
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_50%_38%,rgba(14,165,233,0.08),transparent_58%)]"
+          className="paper-grain-overlay pointer-events-none fixed inset-0 z-0"
         />
 
-        {/* Element 1: Top Bar */}
+        {/* Element 1: Editorial Masthead */}
         <div className="relative z-10">
           <TopBar
             mode={mode}
@@ -66,7 +66,7 @@ export function App() {
           />
         </div>
 
-        {/* Element 2: Centerpiece (SVG Venn Diagram or Summary on completion) */}
+        {/* Element 2: Centerpiece (Risograph Venn Diagram or Printed Scorecard) */}
         <main className="relative z-10 flex-1 flex items-center justify-center w-full">
           {isGameOver ? (
             <GameSummary
@@ -91,7 +91,7 @@ export function App() {
           )}
         </main>
 
-        {/* Element 3: Bottom Bar (Input + Feedback Banner) */}
+        {/* Element 3: Bottom Tactile Ink Input & Clipping */}
         {!isGameOver && (
           <div className="relative z-10">
             <BottomBar

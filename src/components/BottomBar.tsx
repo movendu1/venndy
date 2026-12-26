@@ -2,7 +2,6 @@ import { animate, motion } from 'framer-motion'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   AlertTriangle,
-  ArrowRight,
   CheckCircle2,
   CornerDownLeft,
   Loader2,
@@ -50,33 +49,27 @@ function RarityMeter({
 
   const isUltraRare = !isHivemind && targetRarity < 5
   const barColor = isHivemind
-    ? 'bg-amber-400'
+    ? 'bg-[#D97706]'
     : isUltraRare
-      ? 'bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.65)]'
-      : 'bg-emerald-400'
+      ? 'bg-[#2563EB]'
+      : 'bg-[#15803D]'
 
   return (
     <div
       aria-label={`Rarity meter: ${targetRarity} percent`}
-      className="flex items-center gap-2 rounded-md bg-slate-900/85 border border-slate-700/75 px-2.5 py-1"
+      className="flex items-center gap-2 border-[1.5px] border-[#141413] bg-[#F5F0E6] px-2.5 py-1 rounded-[2px]"
     >
-      {isUltraRare && <Sparkles className="h-3 w-3 text-cyan-300 shrink-0" />}
-      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-        Rarity
-      </span>
-      <div className="w-16 sm:w-20 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+      {isUltraRare && <Sparkles className="h-3 w-3 text-[#2563EB] shrink-0" />}
+      <span className="font-mono-tabular text-[11px] font-medium text-[#57534E]">Rarity</span>
+      <div className="w-16 sm:w-20 h-2 border border-[#141413] bg-[#FFFDF8] overflow-hidden">
         <motion.div
           initial={{ width: '100%' }}
           animate={{ width: `${Math.max(4, targetRarity)}%` }}
           transition={{ duration: 0.6, ease: 'easeOut' }}
-          className={`h-full rounded-full ${barColor}`}
+          className={`h-full ${barColor}`}
         />
       </div>
-      <span
-        className={`text-xs font-bold tabular-nums min-w-[3ch] text-right ${
-          isHivemind ? 'text-amber-300' : isUltraRare ? 'text-cyan-300' : 'text-emerald-300'
-        }`}
-      >
+      <span className="font-mono-tabular text-xs font-bold text-[#141413] min-w-[3ch] text-right">
         {displayRarity}%
       </span>
     </div>
@@ -119,8 +112,8 @@ export function BottomBar({
       aria-label="Answer input and feedback"
       className="w-full max-w-xl mx-auto px-4 sm:px-6 pb-6 pt-2 flex flex-col gap-3"
     >
-      {/* Clean Single Input + Submit Button */}
-      <form onSubmit={handleSubmit} className="flex items-center gap-2">
+      {/* Tactile Print Input + Solid-Ink Press Button */}
+      <form onSubmit={handleSubmit} className="flex items-stretch gap-2.5">
         <div className="relative flex-1">
           <input
             ref={inputRef}
@@ -130,20 +123,20 @@ export function BottomBar({
             disabled={phase !== 'playing'}
             placeholder={
               round.layout === 'vault'
-                ? 'Name something inside all 3 — NOT the exclusion...'
-                : 'Type something that fits every circle...'
+                ? 'Inside all 3, not the exclusion...'
+                : 'Name an answer...'
             }
             aria-label="Your answer"
             autoComplete="off"
             spellCheck={false}
-            className="w-full rounded-xl bg-slate-900/90 border border-slate-700/80 px-4 py-3 text-sm sm:text-base text-slate-100 placeholder:text-slate-500 shadow-inner focus:outline-none focus:border-cyan-400/80 focus:ring-2 focus:ring-cyan-400/20 disabled:opacity-60 disabled:cursor-not-allowed transition"
+            className="w-full rounded-[3px] bg-[#FFFDF8] border-2 border-[#141413] px-4 py-3 text-sm sm:text-base font-medium text-[#141413] placeholder:text-[#78716C] shadow-[3px_3px_0_#141413] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/35 disabled:bg-[#EBE4D6] disabled:text-[#57534E] disabled:cursor-not-allowed transition-colors"
           />
         </div>
 
         <button
           type="submit"
           disabled={phase !== 'playing' || !inputValue.trim()}
-          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-cyan-500 px-4 sm:px-5 py-3 text-sm font-semibold text-slate-950 shadow-[0_0_20px_rgba(34,211,238,0.25)] hover:bg-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-300 disabled:bg-slate-800 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed transition cursor-pointer"
+          className="inline-flex items-center justify-center gap-1.5 rounded-[3px] bg-[#141413] text-[#FFFDF8] border-2 border-[#141413] px-4 sm:px-5 py-3 text-sm font-bold shadow-[3px_3px_0_#2563EB] hover:bg-[#222220] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0_#2563EB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] disabled:bg-[#E7E0D3] disabled:text-[#78716C] disabled:border-[#141413]/45 disabled:shadow-none disabled:translate-x-0 disabled:translate-y-0 disabled:cursor-not-allowed transition-all cursor-pointer"
         >
           {isEvaluating ? (
             <>
@@ -159,58 +152,52 @@ export function BottomBar({
         </button>
       </form>
 
-      {/* Feedback Banner */}
-      {isResult && lastResult ? (
+      {/* Editorial Feedback Clipping (shown only on round_result; zero idle helper clutter) */}
+      {isResult && lastResult && (
         <motion.div
           key={`result-${round.roundNumber}-${lastResult.normalizedInput}`}
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.22, ease: 'easeOut' }}
+          transition={{ duration: 0.2, ease: 'easeOut' }}
           role="status"
           aria-live="polite"
-          className={`rounded-xl border px-4 py-3 flex flex-col gap-2.5 ${
-            !lastResult.isValid
-              ? 'bg-rose-950/35 border-rose-500/40 text-rose-100'
-              : lastResult.isHivemind
-                ? 'bg-amber-950/35 border-amber-400/45 text-amber-100'
-                : 'bg-emerald-950/35 border-emerald-400/45 text-emerald-100'
-          }`}
+          className="rounded-[3px] bg-[#FFFDF8] border-2 border-[#141413] shadow-[3px_3px_0_#141413] px-4 py-3.5 flex flex-col gap-3"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
+          <div className="flex flex-wrap items-start justify-between gap-2.5">
+            <div className="flex items-start gap-2 min-w-0 flex-1">
               {!lastResult.isValid ? (
-                <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                <XCircle className="h-4 w-4 mt-0.5 shrink-0 text-[#B91C1C]" />
               ) : lastResult.isHivemind ? (
-                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+                <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0 text-[#D97706]" />
               ) : (
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                <CheckCircle2 className="h-4 w-4 mt-0.5 shrink-0 text-[#15803D]" />
               )}
-              <p className="text-xs sm:text-sm font-medium leading-snug">
+              <p className="text-xs sm:text-sm font-medium leading-snug text-[#141413]">
                 {lastResult.feedbackMessage}
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0 ml-auto">
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0 ml-auto">
+              {lastResult.isOfflineFallback && (
+                <span className="inline-flex items-center gap-1 rounded-[2px] border-[1.5px] border-[#141413] bg-[#F5F0E6] px-2 py-0.5 font-mono-tabular text-[11px] font-semibold text-[#57534E]">
+                  <WifiOff className="h-3 w-3" />
+                  <span>Offline Judge</span>
+                </span>
+              )}
+
               {lastResult.isHivemind && (
                 <motion.span
-                  initial={{ scale: 0.6, rotate: -10, opacity: 0 }}
+                  initial={{ scale: 0.65, rotate: -10, opacity: 0 }}
                   animate={{
-                    scale: [0.6, 1.14, 0.94, 1.05, 1],
+                    scale: [0.65, 1.14, 0.94, 1.05, 1],
                     rotate: [-10, 7, -6, 3, 0],
                     opacity: 1,
                   }}
                   transition={{ duration: 0.55, ease: 'easeOut' }}
-                  className="inline-flex items-center gap-1 rounded-md bg-amber-400/20 border border-amber-400/45 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-amber-200"
+                  className="inline-flex items-center rounded-[2px] border-[1.5px] border-[#141413] bg-[#D97706]/20 px-2 py-0.5 font-mono-tabular text-[11px] font-bold text-[#92400E]"
                 >
                   Hivemind Trap
                 </motion.span>
-              )}
-
-              {lastResult.isOfflineFallback && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-slate-800/90 border border-slate-700/80 px-2 py-0.5 text-[11px] font-medium text-slate-300">
-                  <WifiOff className="h-3 w-3 text-slate-400" />
-                  <span>Offline Judge</span>
-                </span>
               )}
 
               {lastResult.isValid && lastResult.rarity !== undefined && (
@@ -221,18 +208,18 @@ export function BottomBar({
               )}
 
               {lastResult.vaultBonus && lastResult.vaultBonus > 0 && (
-                <span className="rounded-md bg-cyan-500/15 border border-cyan-400/35 px-2 py-0.5 text-[11px] font-semibold text-cyan-300 tabular-nums">
+                <span className="rounded-[2px] border-[1.5px] border-[#141413] bg-[#2563EB]/15 px-2 py-0.5 font-mono-tabular text-[11px] font-bold text-[#1D4ED8]">
                   Vault +{lastResult.vaultBonus}
                 </span>
               )}
 
               <span
-                className={`rounded-md px-2 py-0.5 text-xs font-bold tabular-nums ${
+                className={`rounded-[2px] border-[1.5px] border-[#141413] px-2 py-0.5 font-mono-tabular text-xs font-bold ${
                   lastResult.pointsEarned > 0
                     ? lastResult.isHivemind
-                      ? 'bg-amber-400/20 text-amber-300'
-                      : 'bg-emerald-400/20 text-emerald-300'
-                    : 'bg-rose-500/20 text-rose-300'
+                      ? 'bg-[#D97706] text-[#FFFDF8]'
+                      : 'bg-[#15803D] text-[#FFFDF8]'
+                    : 'bg-[#B91C1C] text-[#FFFDF8]'
                 }`}
               >
                 +{lastResult.pointsEarned} pts
@@ -240,18 +227,20 @@ export function BottomBar({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#141413]/20">
             <div className="flex flex-wrap items-center gap-1.5">
               {lastResult.circleResults.map((circle) => (
                 <span
                   key={circle.circleId}
-                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium border ${
+                  className={`inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 text-[11px] font-medium border ${
                     circle.passed
-                      ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
-                      : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                      ? 'bg-[#F5F0E6] border-[#141413] text-[#141413]'
+                      : 'bg-[#B91C1C]/10 border-[#B91C1C] text-[#B91C1C]'
                   }`}
                 >
-                  <span>{circle.passed ? '✓' : '✕'}</span>
+                  <span className={circle.passed ? 'text-[#15803D] font-bold' : 'font-bold'}>
+                    {circle.passed ? '✓' : '✕'}
+                  </span>
                   <span>{circle.label}</span>
                 </span>
               ))}
@@ -261,28 +250,12 @@ export function BottomBar({
               ref={nextButtonRef}
               type="button"
               onClick={onNextRound}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-slate-950 hover:bg-white focus:outline-none focus:ring-2 focus:ring-cyan-400 transition cursor-pointer ml-auto"
+              className="inline-flex items-center gap-1.5 rounded-[3px] bg-[#141413] px-3.5 py-1.5 text-xs sm:text-sm font-bold text-[#FFFDF8] border-2 border-[#141413] shadow-[2px_2px_0_#E11D48] hover:bg-[#222220] active:translate-x-[1.5px] active:translate-y-[1.5px] active:shadow-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] transition-all cursor-pointer ml-auto"
             >
-              <span>{isLastRound ? 'View Summary' : 'Next Round'}</span>
-              <ArrowRight className="h-3.5 w-3.5" />
+              {isLastRound ? 'View Summary' : 'Next Round'}
             </button>
           </div>
         </motion.div>
-      ) : (
-        <div
-          role="status"
-          aria-live="polite"
-          className="rounded-xl border border-slate-800/80 bg-slate-900/45 px-4 py-2.5 text-xs sm:text-sm text-slate-400 flex items-center justify-between"
-        >
-          <span>
-            {isEvaluating
-              ? 'Evaluating circle by circle...'
-              : round.layout === 'vault'
-                ? 'Round 5 · The Vault — match all 3 circles and avoid the exclusion.'
-                : `Round ${round.roundNumber} of ${totalRounds} · Enter one answer for the intersection.`}
-          </span>
-          <span className="hidden sm:inline text-[11px] text-slate-500">Press Enter</span>
-        </div>
       )}
     </section>
   )

@@ -32,24 +32,24 @@ export function StatsModal({ isOpen, onClose, stats, countdown }: StatsModalProp
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.18 }}
+          transition={{ duration: 0.16 }}
           onClick={onClose}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm px-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#141413]/45 px-4"
         >
           <motion.div
-            initial={{ scale: 0.94, opacity: 0, y: 8 }}
+            initial={{ scale: 0.95, opacity: 0, y: 8 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
-            exit={{ scale: 0.95, opacity: 0, y: 6 }}
-            transition={{ duration: 0.2, ease: 'easeOut' }}
+            exit={{ scale: 0.96, opacity: 0, y: 6 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#0b1220] p-6 text-slate-100 shadow-2xl"
+            className="w-full max-w-md rounded-[3px] border-2 border-[#141413] bg-[#FFFDF8] p-6 text-[#141413] shadow-[5px_5px_0_#141413]"
           >
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center justify-between gap-3 pb-3 border-b-2 border-[#141413]">
               <div className="flex items-center gap-2">
-                <Trophy className="h-4 w-4 text-cyan-400" />
+                <Trophy className="h-4 w-4 text-[#D97706]" />
                 <h2
                   id="stats-modal-title"
-                  className="text-sm font-bold uppercase tracking-[0.2em] text-slate-100"
+                  className="font-display text-lg font-extrabold tracking-[-0.02em] text-[#141413]"
                 >
                   Dive Stats
                 </h2>
@@ -58,65 +58,61 @@ export function StatsModal({ isOpen, onClose, stats, countdown }: StatsModalProp
                 type="button"
                 onClick={onClose}
                 aria-label="Close stats"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-900/70 text-slate-400 hover:border-slate-700 hover:text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-400/40 transition cursor-pointer"
+                className="inline-flex items-center justify-center p-1 text-[#141413] hover:text-[#E11D48] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] transition-colors cursor-pointer"
               >
-                <X className="h-4 w-4" />
+                <X className="h-5 w-5" />
               </button>
             </div>
 
             {/* Primary Stat Grid */}
-            <div className="mt-5 grid grid-cols-3 gap-2.5">
-              <div className="rounded-xl border border-slate-800/90 bg-slate-900/70 p-3 text-center">
-                <p className="text-2xl font-bold text-slate-50 tabular-nums">{stats.gamesPlayed}</p>
-                <p className="mt-1 text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                  Played
+            <div className="mt-4 grid grid-cols-3 gap-2.5">
+              <div className="rounded-[2px] border-[1.5px] border-[#141413] bg-[#F5F0E6] p-3 text-center">
+                <p className="font-mono-tabular text-2xl font-bold text-[#141413]">
+                  {stats.gamesPlayed}
                 </p>
+                <p className="mt-1 text-xs font-medium text-[#57534E]">Played</p>
               </div>
 
-              <div className="rounded-xl border border-slate-800/90 bg-slate-900/70 p-3 text-center">
-                <p className="inline-flex items-center justify-center gap-1 text-2xl font-bold text-amber-300 tabular-nums">
+              <div className="rounded-[2px] border-[1.5px] border-[#141413] bg-[#F5F0E6] p-3 text-center">
+                <p className="inline-flex items-center justify-center gap-1 font-mono-tabular text-2xl font-bold text-[#141413]">
                   <span>{stats.currentStreak}</span>
-                  <Flame className="h-4 w-4 text-amber-400" />
+                  <Flame className="h-4 w-4 text-[#D97706]" />
                 </p>
-                <p className="mt-1 text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                  Streak
-                </p>
+                <p className="mt-1 text-xs font-medium text-[#57534E]">Streak</p>
               </div>
 
-              <div className="rounded-xl border border-slate-800/90 bg-slate-900/70 p-3 text-center">
-                <p className="text-2xl font-bold text-slate-50 tabular-nums">{stats.maxStreak}</p>
-                <p className="mt-1 text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                  Max Streak
+              <div className="rounded-[2px] border-[1.5px] border-[#141413] bg-[#F5F0E6] p-3 text-center">
+                <p className="font-mono-tabular text-2xl font-bold text-[#141413]">
+                  {stats.maxStreak}
                 </p>
+                <p className="mt-1 text-xs font-medium text-[#57534E]">Max Streak</p>
               </div>
             </div>
 
             {/* Secondary Stat Row */}
             <div className="mt-2.5 grid grid-cols-2 gap-2.5">
-              <div className="rounded-xl border border-slate-800/90 bg-slate-900/70 p-3 flex items-center justify-between">
-                <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
-                  <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" />
+              <div className="rounded-[2px] border-[1.5px] border-[#141413] bg-[#F5F0E6] p-3 flex items-center justify-between">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-[#141413]">
+                  <ShieldCheck className="h-4 w-4 text-[#15803D] shrink-0" />
                   <span>Vaults Cracked</span>
                 </div>
-                <span className="text-lg font-bold text-emerald-300 tabular-nums">
+                <span className="font-mono-tabular text-lg font-bold text-[#15803D]">
                   {stats.vaultsCracked}
                 </span>
               </div>
 
-              <div className="rounded-xl border border-slate-800/90 bg-slate-900/70 p-3 flex items-center justify-between">
-                <span className="text-xs font-medium text-slate-300">Best Score</span>
-                <span className="text-lg font-bold text-cyan-300 tabular-nums">
+              <div className="rounded-[2px] border-[1.5px] border-[#141413] bg-[#F5F0E6] p-3 flex items-center justify-between">
+                <span className="text-xs font-medium text-[#141413]">Best Score</span>
+                <span className="font-mono-tabular text-lg font-bold text-[#2563EB]">
                   {stats.bestScore.toLocaleString()}
                 </span>
               </div>
             </div>
 
             {/* Next Puzzle Countdown */}
-            <div className="mt-5 rounded-xl border border-slate-800/80 bg-slate-950/60 px-4 py-3 flex items-center justify-between">
-              <span className="text-xs font-medium uppercase tracking-wider text-slate-400">
-                Next Venn Dive
-              </span>
-              <span className="font-mono text-sm font-semibold text-cyan-300 tabular-nums">
+            <div className="mt-4 pt-3 border-t-2 border-[#141413] flex items-center justify-between">
+              <span className="text-xs font-medium text-[#57534E]">Next Venn Dive</span>
+              <span className="font-mono-tabular text-sm font-bold text-[#141413]">
                 {countdown}
               </span>
             </div>
