@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DAILY_PUZZLES } from '../data/dailyPuzzles'
 import type {
+  CircleCheckResult,
   CircleStatus,
   DailyPuzzle,
   GameMode,
@@ -9,6 +10,7 @@ import type {
   JudgeRequest,
   PlayerStats,
   PuzzleRound,
+  RetryNotice,
   RoundResult,
 } from '../types/game'
 import { getDailyPuzzleSelection, pickNextPracticeIndex } from '../utils/dailySeed'
@@ -22,6 +24,7 @@ import {
   playCircleFail,
   playCircleLock,
   playHivemind,
+  playTimerTick,
   playVaultCrack,
   unlockAudio,
 } from '../utils/soundEngine'
@@ -32,9 +35,22 @@ import {
   saveDailyState,
 } from '../utils/storage'
 
+export const READ_IN_DURATION_MS = 3_000
+export const ACTIVE_ROUND_DURATION_MS = 25_000
+export const URGENT_THRESHOLD_MS = 5_000
+
 const DEFAULT_STEP_INTERVAL_MS = 400
 const FINAL_SETTLE_DELAY_MS = 220
-const CLIENT_JUDGE_TIMEOUT_MS = 5500
+const CLIENT_JUDGE_TIMEOUT_MS = 7_500
+const TIMER_TICK_MS = 100
+const RETRY_FLASH_DURATION_MS = 1_400
+
+function sumCompletedDurationMs(items: RoundResult[], fallbackTotal: number = 0): number {
+  if (items.length === 0) return 0
+  const hasPerRoundTimes = items.some((item) => typeof item.elapsedMs === 'number')
+  if (!hasPerRoundTimes) return fallbackTotal
+  return items.reduce((sum, item) => sum + (item.elapsedMs ?? 0), 0)
+}
 
 function buildStatusMap(round: PuzzleRound, status: CircleStatus): Record<string, CircleStatus> {
   const map: Record<string, CircleStatus> = {}
@@ -47,6 +63,52 @@ function buildStatusMap(round: PuzzleRound, status: CircleStatus): Record<string
   return map
 }
 
+function buildStatusMapFromResult(
+  round: PuzzleRound,
+  circleResults: CircleCheckResult[],
+): Record<string, CircleStatus> {
+  const map = buildStatusMap(round, 'idle')
+  for (const item of circleResults) {
+    map[item.circleId] = item.passed ? 'valid' : 'invalid'
+  }
+  return map
+}
+
+function buildTimeoutResult(round: PuzzleRound, lastHint?: string): RoundResult {
+  const circleResults: CircleCheckResult[] = round.circles.map((circle) => ({
+    circleId: circle.id,
+    label: circle.label,
+    isAntiCircle: false,
+    passed: false,
+  }))
+
+  if (round.antiCircle) {
+    circleResults.push({
+      circleId: round.antiCircle.id,
+      label: `NOT: ${round.antiCircle.label}`,
+      isAntiCircle: true,
+      passed: false,
+    })
+  }
+
+  return {
+    roundNumber: round.roundNumber,
+    roundTitle: round.title,
+    rawInput: '',
+    normalizedInput: '',
+    matchedCanonical: "Time's Up",
+    isValid: false,
+    isHivemind: false,
+    pointsEarned: 0,
+    elapsedMs: ACTIVE_ROUND_DURATION_MS,
+    timedOut: true,
+    circleResults,
+    feedbackMessage: lastHint
+      ? `Time's up! ${lastHint}`
+      : `Time's up! ${round.fallbackReason}`,
+  }
+}
+
 export interface UseGameStateReturn {
   mode: GameMode
   dateKey: string
@@ -57,10 +119,15 @@ export interface UseGameStateReturn {
   currentRound: PuzzleRound
   totalRounds: number
   score: number
+  readInRemainingMs: number
+  roundRemainingMs: number
+  roundElapsedMs: number
+  totalElapsedMs: number
   inputValue: string
   setInputValue: (value: string) => void
   circleStatuses: Record<string, CircleStatus>
   lastResult: RoundResult | null
+  retryNotice: RetryNotice | null
   history: RoundResult[]
   stats: PlayerStats
   submitGuess: (overrideInput?: string) => Promise<void>
@@ -72,7 +139,8 @@ export interface UseGameStateReturn {
 
 /**
  * Core state machine managing Daily Mode (localStorage persistence, refresh recovery,
- * daily lock & streak stats) + Practice Mode across DAILY_PUZZLES.
+ * daily lock & streak stats), Practice Mode, 3-second read-in, 25-second active countdown
+ * (pausing on tab switch and evaluation), and interactive retry-on-invalid loop.
  */
 export function useGameState(
   stepIntervalMs: number = DEFAULT_STEP_INTERVAL_MS,
@@ -83,24 +151,48 @@ export function useGameState(
     [dailyMeta.dateKey, dailyMeta.puzzle.rounds.length],
   )
 
+  const initialRoundIdx = initialDailySave?.currentRoundIndex ?? 0
+  const initialPhase: GamePhase = initialDailySave?.phase ?? 'read_in'
+  const initialRoundRemainingMs = initialDailySave?.roundRemainingMs ?? ACTIVE_ROUND_DURATION_MS
+  const initialCompletedMs = sumCompletedDurationMs(
+    initialDailySave?.history ?? [],
+    initialDailySave?.totalElapsedMs ?? 0,
+  )
+  const initialRoundElapsed =
+    initialPhase === 'round_result' || initialPhase === 'game_over'
+      ? initialDailySave?.roundElapsedMs ?? 0
+      : Math.max(0, ACTIVE_ROUND_DURATION_MS - initialRoundRemainingMs)
+  const initialTotalElapsed =
+    initialPhase === 'round_result' || initialPhase === 'game_over'
+      ? initialCompletedMs
+      : initialCompletedMs + initialRoundElapsed
+
   const [mode, setMode] = useState<GameMode>('daily')
   const [practiceIndex, setPracticeIndex] = useState<number>(() =>
     pickNextPracticeIndex(DAILY_PUZZLES.length, dailyMeta.puzzleIndex),
   )
 
-  const [phase, setPhase] = useState<GamePhase>(() => initialDailySave?.phase ?? 'playing')
-  const [currentRoundIndex, setCurrentRoundIndex] = useState<number>(
-    () => initialDailySave?.currentRoundIndex ?? 0,
-  )
+  const [phase, setPhase] = useState<GamePhase>(initialPhase)
+  const [currentRoundIndex, setCurrentRoundIndex] = useState<number>(initialRoundIdx)
   const [score, setScore] = useState<number>(() => initialDailySave?.score ?? 0)
-  const [inputValue, setInputValue] = useState('')
-  const [circleStatuses, setCircleStatuses] = useState<Record<string, CircleStatus>>(
-    () =>
-      initialDailySave?.circleStatuses ?? buildStatusMap(dailyMeta.puzzle.rounds[0], 'idle'),
+  const [readInRemainingMs, setReadInRemainingMs] = useState<number>(() =>
+    initialPhase === 'read_in' ? READ_IN_DURATION_MS : 0,
   )
+  const [roundRemainingMs, setRoundRemainingMs] = useState<number>(initialRoundRemainingMs)
+  const [roundElapsedMs, setRoundElapsedMs] = useState<number>(initialRoundElapsed)
+  const [totalElapsedMs, setTotalElapsedMs] = useState<number>(initialTotalElapsed)
+  const [inputValue, setInputValueState] = useState('')
+  const [circleStatuses, setCircleStatuses] = useState<Record<string, CircleStatus>>(() => {
+    const startRound = dailyMeta.puzzle.rounds[initialRoundIdx] ?? dailyMeta.puzzle.rounds[0]
+    if (initialPhase === 'round_result' || initialPhase === 'game_over') {
+      return initialDailySave?.circleStatuses ?? buildStatusMap(startRound, 'idle')
+    }
+    return buildStatusMap(startRound, 'idle')
+  })
   const [lastResult, setLastResult] = useState<RoundResult | null>(
     () => initialDailySave?.lastResult ?? null,
   )
+  const [retryNotice, setRetryNotice] = useState<RetryNotice | null>(null)
   const [history, setHistory] = useState<RoundResult[]>(() => initialDailySave?.history ?? [])
   const [stats, setStats] = useState<PlayerStats>(() => {
     const loaded = loadPlayerStats()
@@ -117,14 +209,47 @@ export function useGameState(
     return loaded
   })
 
+  const puzzle = mode === 'daily' ? dailyMeta.puzzle : DAILY_PUZZLES[practiceIndex]
+  const currentRound = puzzle.rounds[currentRoundIndex]
+
   const timersRef = useRef<number[]>([])
+  const retryFlashTimerRef = useRef<number | null>(null)
+  const retryIdRef = useRef(0)
   const sequenceIdRef = useRef(0)
   const isEvaluatingRef = useRef(false)
   const abortControllerRef = useRef<AbortController | null>(null)
 
+  const phaseRef = useRef<GamePhase>(phase)
+  phaseRef.current = phase
+
+  const currentRoundRef = useRef<PuzzleRound>(currentRound)
+  currentRoundRef.current = currentRound
+
+  const readInRemainingRef = useRef<number>(readInRemainingMs)
+  const roundRemainingRef = useRef<number>(roundRemainingMs)
+  const roundElapsedRef = useRef<number>(roundElapsedMs)
+  const completedElapsedRef = useRef<number>(initialCompletedMs)
+  const totalElapsedRef = useRef<number>(totalElapsedMs)
+  const lastTickAtRef = useRef<number | null>(null)
+  const lastUrgentSecondRef = useRef<number | null>(null)
+  const retryNoticeRef = useRef<RetryNotice | null>(retryNotice)
+  retryNoticeRef.current = retryNotice
+
+  const isVisibleRef = useRef<boolean>(
+    typeof document === 'undefined' ? true : document.visibilityState !== 'hidden',
+  )
+
+  const clearRetryFlashTimer = useCallback(() => {
+    if (retryFlashTimerRef.current !== null) {
+      window.clearTimeout(retryFlashTimerRef.current)
+      retryFlashTimerRef.current = null
+    }
+  }, [])
+
   const clearAllTimers = useCallback(() => {
     sequenceIdRef.current += 1
     isEvaluatingRef.current = false
+    clearRetryFlashTimer()
     if (abortControllerRef.current) {
       abortControllerRef.current.abort()
       abortControllerRef.current = null
@@ -133,7 +258,7 @@ export function useGameState(
       window.clearTimeout(id)
     }
     timersRef.current = []
-  }, [])
+  }, [clearRetryFlashTimer])
 
   const scheduleTimeout = useCallback((callback: () => void, delayMs: number) => {
     const timerId = window.setTimeout(() => {
@@ -143,16 +268,182 @@ export function useGameState(
     timersRef.current.push(timerId)
   }, [])
 
+  const flushActiveElapsed = useCallback((): { roundMs: number; remainingMs: number } => {
+    if (
+      lastTickAtRef.current !== null &&
+      phaseRef.current === 'playing' &&
+      isVisibleRef.current
+    ) {
+      const now = Date.now()
+      const delta = Math.max(0, now - lastTickAtRef.current)
+      lastTickAtRef.current = now
+
+      const prevRemaining = roundRemainingRef.current
+      const nextRemaining = Math.max(0, prevRemaining - delta)
+      const nextRoundElapsed = Math.max(0, ACTIVE_ROUND_DURATION_MS - nextRemaining)
+
+      roundRemainingRef.current = nextRemaining
+      roundElapsedRef.current = nextRoundElapsed
+      totalElapsedRef.current = completedElapsedRef.current + nextRoundElapsed
+
+      setRoundRemainingMs(nextRemaining)
+      setRoundElapsedMs(nextRoundElapsed)
+      setTotalElapsedMs(totalElapsedRef.current)
+
+      if (nextRemaining > 0 && nextRemaining <= URGENT_THRESHOLD_MS) {
+        const displaySeconds = Math.ceil(nextRemaining / 1000)
+        if (lastUrgentSecondRef.current !== displaySeconds) {
+          lastUrgentSecondRef.current = displaySeconds
+          playTimerTick()
+        }
+      }
+    }
+
+    return {
+      roundMs: roundElapsedRef.current,
+      remainingMs: roundRemainingRef.current,
+    }
+  }, [])
+
+  const expireCurrentRound = useCallback(
+    (overrideHint?: string) => {
+      if (phaseRef.current === 'round_result' || phaseRef.current === 'game_over') return
+
+      clearAllTimers()
+      lastTickAtRef.current = null
+      roundRemainingRef.current = 0
+      roundElapsedRef.current = ACTIVE_ROUND_DURATION_MS
+      setRoundRemainingMs(0)
+      setRoundElapsedMs(ACTIVE_ROUND_DURATION_MS)
+
+      const round = currentRoundRef.current
+      const timeoutResult = buildTimeoutResult(
+        round,
+        overrideHint ?? retryNoticeRef.current?.reason,
+      )
+
+      completedElapsedRef.current += timeoutResult.elapsedMs ?? ACTIVE_ROUND_DURATION_MS
+      totalElapsedRef.current = completedElapsedRef.current
+      setTotalElapsedMs(totalElapsedRef.current)
+
+      playCircleFail()
+      setRetryNotice(null)
+      setInputValueState('')
+      setCircleStatuses(buildStatusMap(round, 'invalid'))
+      setLastResult(timeoutResult)
+      setHistory((prev) => [...prev, timeoutResult])
+      setPhase('round_result')
+    },
+    [clearAllTimers],
+  )
+
   useEffect(() => {
     return () => clearAllTimers()
   }, [clearAllTimers])
 
-  const puzzle = mode === 'daily' ? dailyMeta.puzzle : DAILY_PUZZLES[practiceIndex]
-  const currentRound = puzzle.rounds[currentRoundIndex]
+  // 3-second read-in countdown before unlocking input (pauses when tab is hidden)
+  useEffect(() => {
+    if (phase !== 'read_in') {
+      return
+    }
 
-  // Persist Daily Mode state on every stable transition so refresh restores exact progress or lock
+    isVisibleRef.current =
+      typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'
+    let lastReadTick = isVisibleRef.current ? Date.now() : null
+
+    const intervalId = window.setInterval(() => {
+      if (!isVisibleRef.current || lastReadTick === null) return
+      const now = Date.now()
+      const delta = Math.max(0, now - lastReadTick)
+      lastReadTick = now
+
+      const nextRead = Math.max(0, readInRemainingRef.current - delta)
+      readInRemainingRef.current = nextRead
+      setReadInRemainingMs(nextRead)
+
+      if (nextRead <= 0) {
+        window.clearInterval(intervalId)
+        setPhase('playing')
+      }
+    }, TIMER_TICK_MS)
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        if (lastReadTick !== null) {
+          const delta = Math.max(0, Date.now() - lastReadTick)
+          const nextRead = Math.max(0, readInRemainingRef.current - delta)
+          readInRemainingRef.current = nextRead
+          setReadInRemainingMs(nextRead)
+        }
+        isVisibleRef.current = false
+        lastReadTick = null
+      } else {
+        isVisibleRef.current = true
+        lastReadTick = Date.now()
+      }
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => {
+      window.clearInterval(intervalId)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [phase])
+
+  // 25-second active countdown (ticks only while phase === 'playing' and tab is visible)
+  useEffect(() => {
+    if (phase !== 'playing') {
+      lastTickAtRef.current = null
+      return
+    }
+
+    if (roundRemainingRef.current <= 0) {
+      expireCurrentRound()
+      return
+    }
+
+    isVisibleRef.current =
+      typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'
+    lastTickAtRef.current = isVisibleRef.current ? Date.now() : null
+
+    const intervalId = window.setInterval(() => {
+      if (!isVisibleRef.current) return
+      const { remainingMs } = flushActiveElapsed()
+      if (remainingMs <= 0 && !isEvaluatingRef.current && phaseRef.current === 'playing') {
+        window.clearInterval(intervalId)
+        expireCurrentRound()
+      }
+    }, TIMER_TICK_MS)
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushActiveElapsed()
+        isVisibleRef.current = false
+        lastTickAtRef.current = null
+      } else {
+        isVisibleRef.current = true
+        lastTickAtRef.current = Date.now()
+      }
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => {
+      window.clearInterval(intervalId)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      lastTickAtRef.current = null
+    }
+  }, [expireCurrentRound, flushActiveElapsed, phase])
+
+  const persistedSecondsBucket = Math.floor(roundRemainingMs / 1000)
+
+  // Persist Daily Mode state on phase transitions and whole-second countdown changes
   useEffect(() => {
     if (mode !== 'daily' || phase === 'evaluating') return
+
+    const idleOrSettledCircles =
+      phase === 'playing' || phase === 'read_in'
+        ? buildStatusMap(currentRoundRef.current, 'idle')
+        : circleStatuses
 
     saveDailyState({
       dateKey: dailyMeta.dateKey,
@@ -161,7 +452,10 @@ export function useGameState(
       phase,
       currentRoundIndex,
       score,
-      circleStatuses,
+      roundRemainingMs: roundRemainingRef.current,
+      roundElapsedMs: roundElapsedRef.current,
+      totalElapsedMs: totalElapsedRef.current,
+      circleStatuses: idleOrSettledCircles,
       lastResult,
       history,
     })
@@ -174,25 +468,42 @@ export function useGameState(
     history,
     lastResult,
     mode,
+    persistedSecondsBucket,
     phase,
     score,
   ])
 
+  const setInputValue = useCallback(
+    (value: string) => {
+      setInputValueState(value)
+      if (phaseRef.current === 'playing' && retryFlashTimerRef.current !== null) {
+        clearRetryFlashTimer()
+        setCircleStatuses(buildStatusMap(currentRoundRef.current, 'idle'))
+      }
+    },
+    [clearRetryFlashTimer],
+  )
+
   const submitGuess = useCallback(
     async (overrideInput?: string) => {
-      if (phase !== 'playing' || isEvaluatingRef.current) return
+      if (phaseRef.current !== 'playing' || isEvaluatingRef.current) return
       const raw = overrideInput ?? inputValue
       if (!raw.trim()) return
 
       unlockAudio()
+      // Capture active round elapsed time before pausing for evaluation
+      const { roundMs } = flushActiveElapsed()
+      lastTickAtRef.current = null
+
       clearAllTimers()
       isEvaluatingRef.current = true
       const runId = sequenceIdRef.current
+      const roundSnapshot = currentRoundRef.current
 
       setPhase('evaluating')
-      setCircleStatuses(buildStatusMap(currentRound, 'idle'))
+      setCircleStatuses(buildStatusMap(roundSnapshot, 'idle'))
 
-      const runStaggeredSequence = (result: RoundResult, circle0StartedAt?: number) => {
+      const runValidStaggeredSequence = (result: RoundResult, circle0StartedAt?: number) => {
         if (sequenceIdRef.current !== runId) return
 
         const steps = result.circleResults
@@ -203,19 +514,21 @@ export function useGameState(
             if (sequenceIdRef.current !== runId) return
 
             isEvaluatingRef.current = false
+            completedElapsedRef.current += result.elapsedMs ?? roundElapsedRef.current
+            totalElapsedRef.current = completedElapsedRef.current
+            setTotalElapsedMs(totalElapsedRef.current)
+            setRetryNotice(null)
             setLastResult(result)
             setHistory((prev) => [...prev, result])
             setScore((prev) => prev + result.pointsEarned)
             setPhase('round_result')
 
-            if (result.isValid) {
-              const isVaultWin = currentRound.layout === 'vault'
-              const isUltraRare = result.rarity !== undefined && result.rarity < 5
-              if (result.isHivemind) {
-                playHivemind()
-              } else if (isVaultWin || isUltraRare) {
-                playVaultCrack()
-              }
+            const isVaultWin = roundSnapshot.layout === 'vault'
+            const isUltraRare = result.rarity !== undefined && result.rarity < 5
+            if (result.isHivemind) {
+              playHivemind()
+            } else if (isVaultWin || isUltraRare) {
+              playVaultCrack()
             }
           }, FINAL_SETTLE_DELAY_MS)
         }
@@ -275,15 +588,56 @@ export function useGameState(
         }
       }
 
+      const handleInvalidRetry = (result: RoundResult) => {
+        if (sequenceIdRef.current !== runId) return
+
+        isEvaluatingRef.current = false
+
+        if (roundRemainingRef.current <= 0) {
+          expireCurrentRound(result.feedbackMessage)
+          return
+        }
+
+        setCircleStatuses(buildStatusMapFromResult(roundSnapshot, result.circleResults))
+        playCircleFail()
+
+        const failedLabels = result.circleResults
+          .filter((c) => !c.passed)
+          .map((c) => c.label)
+
+        const nextNotice: RetryNotice = {
+          id: ++retryIdRef.current,
+          guess: result.matchedCanonical ?? raw.trim(),
+          reason: result.feedbackMessage,
+          failedLabels,
+          isOfflineFallback: result.isOfflineFallback,
+        }
+        setRetryNotice(nextNotice)
+        setInputValueState('')
+        setPhase('playing')
+
+        clearRetryFlashTimer()
+        retryFlashTimerRef.current = window.setTimeout(() => {
+          retryFlashTimerRef.current = null
+          if (sequenceIdRef.current === runId && phaseRef.current === 'playing') {
+            setCircleStatuses(buildStatusMap(roundSnapshot, 'idle'))
+          }
+        }, RETRY_FLASH_DURATION_MS)
+      }
+
       // Tier 1: 0ms instant dictionary + Levenshtein fuzzy + sessionStorage cache lookup
-      const tier1Result = evaluateTier1(currentRound, raw)
+      const tier1Result = evaluateTier1(roundSnapshot, raw, roundMs)
       if (tier1Result) {
-        runStaggeredSequence(tier1Result)
+        if (tier1Result.isValid) {
+          runValidStaggeredSequence(tier1Result)
+        } else {
+          handleInvalidRetry(tier1Result)
+        }
         return
       }
 
-      // Tier 2: Hide LLM latency behind Circle 0's pulse animation
-      const firstCircleId = currentRound.circles[0]?.id
+      // Tier 2: Hide LLM latency behind Circle 0's pulse animation while timer is paused
+      const firstCircleId = roundSnapshot.circles[0]?.id
       const startedAt = performance.now()
       if (firstCircleId) {
         setCircleStatuses((prev) => ({
@@ -300,10 +654,10 @@ export function useGameState(
 
       try {
         const requestBody: JudgeRequest = {
-          roundId: currentRound.id,
+          roundId: roundSnapshot.id,
           guess: raw.trim(),
-          constraints: currentRound.circles.map((circle) => circle.label),
-          antiConstraint: currentRound.antiCircle ? currentRound.antiCircle.label : null,
+          constraints: roundSnapshot.circles.map((circle) => circle.label),
+          antiConstraint: roundSnapshot.antiCircle ? roundSnapshot.antiCircle.label : null,
         }
 
         const response = await fetch('/api/judge', {
@@ -314,18 +668,18 @@ export function useGameState(
         })
 
         if (!response.ok) {
-          tier2Result = buildOfflineFallbackResult(currentRound, raw)
+          tier2Result = buildOfflineFallbackResult(roundSnapshot, raw, roundMs)
         } else {
           const data = (await response.json()) as JudgeApiResponse
           if (data.offline) {
-            tier2Result = buildOfflineFallbackResult(currentRound, raw)
+            tier2Result = buildOfflineFallbackResult(roundSnapshot, raw, roundMs)
           } else {
-            tier2Result = buildTier2RoundResult(currentRound, raw, data)
-            cacheTier2Result(currentRound.id, tier2Result.normalizedInput, tier2Result)
+            tier2Result = buildTier2RoundResult(roundSnapshot, raw, data, roundMs)
+            cacheTier2Result(roundSnapshot.id, tier2Result.normalizedInput, tier2Result)
           }
         }
       } catch {
-        tier2Result = buildOfflineFallbackResult(currentRound, raw)
+        tier2Result = buildOfflineFallbackResult(roundSnapshot, raw, roundMs)
       } finally {
         window.clearTimeout(fetchTimeoutId)
         if (abortControllerRef.current === controller) {
@@ -334,21 +688,57 @@ export function useGameState(
       }
 
       if (sequenceIdRef.current !== runId) return
-      runStaggeredSequence(tier2Result, startedAt)
+
+      if (tier2Result.isValid) {
+        runValidStaggeredSequence(tier2Result, startedAt)
+      } else {
+        handleInvalidRetry(tier2Result)
+      }
     },
-    [clearAllTimers, currentRound, inputValue, phase, scheduleTimeout, stepIntervalMs],
+    [
+      clearAllTimers,
+      clearRetryFlashTimer,
+      expireCurrentRound,
+      flushActiveElapsed,
+      inputValue,
+      scheduleTimeout,
+      stepIntervalMs,
+    ],
+  )
+
+  const initializeRoundState = useCallback(
+    (round: PuzzleRound, nextRoundIndex: number, resetTotal: boolean) => {
+      readInRemainingRef.current = READ_IN_DURATION_MS
+      roundRemainingRef.current = ACTIVE_ROUND_DURATION_MS
+      roundElapsedRef.current = 0
+      lastUrgentSecondRef.current = null
+
+      if (resetTotal) {
+        completedElapsedRef.current = 0
+        totalElapsedRef.current = 0
+        setTotalElapsedMs(0)
+      }
+
+      setReadInRemainingMs(READ_IN_DURATION_MS)
+      setRoundRemainingMs(ACTIVE_ROUND_DURATION_MS)
+      setRoundElapsedMs(0)
+      setCurrentRoundIndex(nextRoundIndex)
+      setInputValueState('')
+      setLastResult(null)
+      setRetryNotice(null)
+      setCircleStatuses(buildStatusMap(round, 'idle'))
+      setPhase('read_in')
+    },
+    [],
   )
 
   const nextRound = useCallback(() => {
     if (phase !== 'round_result' || isEvaluatingRef.current) return
 
+    unlockAudio()
     const nextIndex = currentRoundIndex + 1
     if (nextIndex < puzzle.rounds.length) {
-      setCurrentRoundIndex(nextIndex)
-      setInputValue('')
-      setLastResult(null)
-      setCircleStatuses(buildStatusMap(puzzle.rounds[nextIndex], 'idle'))
-      setPhase('playing')
+      initializeRoundState(puzzle.rounds[nextIndex], nextIndex, false)
     } else {
       setPhase('game_over')
       if (mode === 'daily') {
@@ -360,10 +750,20 @@ export function useGameState(
         setStats(updatedStats)
       }
     }
-  }, [currentRoundIndex, dailyMeta.dateKey, history, mode, phase, puzzle.rounds, score])
+  }, [
+    currentRoundIndex,
+    dailyMeta.dateKey,
+    history,
+    initializeRoundState,
+    mode,
+    phase,
+    puzzle.rounds,
+    score,
+  ])
 
   const startPracticeMode = useCallback(() => {
     clearAllTimers()
+    unlockAudio()
     const nextPracticeIdx = pickNextPracticeIndex(
       DAILY_PUZZLES.length,
       dailyMeta.puzzleIndex,
@@ -373,50 +773,68 @@ export function useGameState(
 
     setPracticeIndex(nextPracticeIdx)
     setMode('practice')
-    setPhase('playing')
-    setCurrentRoundIndex(0)
-    setScore(0)
-    setInputValue('')
-    setLastResult(null)
     setHistory([])
-    setCircleStatuses(buildStatusMap(nextPuzzle.rounds[0], 'idle'))
-  }, [clearAllTimers, dailyMeta.puzzleIndex, mode, practiceIndex])
+    setScore(0)
+    initializeRoundState(nextPuzzle.rounds[0], 0, true)
+  }, [clearAllTimers, dailyMeta.puzzleIndex, initializeRoundState, mode, practiceIndex])
 
   const returnToDaily = useCallback(() => {
     clearAllTimers()
     const saved = loadDailyState(dailyMeta.dateKey, dailyMeta.puzzle.rounds.length)
 
     setMode('daily')
-    setInputValue('')
+    setInputValueState('')
+    setRetryNotice(null)
 
     if (saved) {
-      setPhase(saved.phase)
+      const savedPhase: GamePhase = saved.phase
+      const restoredCompleted = sumCompletedDurationMs(saved.history, saved.totalElapsedMs)
+      const restoredRoundElapsed =
+        savedPhase === 'round_result' || savedPhase === 'game_over'
+          ? saved.roundElapsedMs
+          : Math.max(0, ACTIVE_ROUND_DURATION_MS - saved.roundRemainingMs)
+      const restoredTotal =
+        savedPhase === 'round_result' || savedPhase === 'game_over'
+          ? restoredCompleted
+          : restoredCompleted + restoredRoundElapsed
+
+      readInRemainingRef.current = savedPhase === 'read_in' ? READ_IN_DURATION_MS : 0
+      roundRemainingRef.current = saved.roundRemainingMs
+      roundElapsedRef.current = restoredRoundElapsed
+      completedElapsedRef.current = restoredCompleted
+      totalElapsedRef.current = restoredTotal
+      lastUrgentSecondRef.current = null
+
+      const roundObj =
+        dailyMeta.puzzle.rounds[saved.currentRoundIndex] ?? dailyMeta.puzzle.rounds[0]
+      setReadInRemainingMs(readInRemainingRef.current)
+      setRoundRemainingMs(saved.roundRemainingMs)
+      setRoundElapsedMs(restoredRoundElapsed)
+      setTotalElapsedMs(restoredTotal)
+      setPhase(savedPhase)
       setCurrentRoundIndex(saved.currentRoundIndex)
       setScore(saved.score)
-      setCircleStatuses(saved.circleStatuses)
+      setCircleStatuses(
+        savedPhase === 'round_result' || savedPhase === 'game_over'
+          ? saved.circleStatuses
+          : buildStatusMap(roundObj, 'idle'),
+      )
       setLastResult(saved.lastResult)
       setHistory(saved.history)
     } else {
-      setPhase('playing')
-      setCurrentRoundIndex(0)
-      setScore(0)
-      setCircleStatuses(buildStatusMap(dailyMeta.puzzle.rounds[0], 'idle'))
-      setLastResult(null)
       setHistory([])
+      setScore(0)
+      initializeRoundState(dailyMeta.puzzle.rounds[0], 0, true)
     }
-  }, [clearAllTimers, dailyMeta.dateKey, dailyMeta.puzzle.rounds])
+  }, [clearAllTimers, dailyMeta.dateKey, dailyMeta.puzzle.rounds, initializeRoundState])
 
   const resetGame = useCallback(() => {
     if (mode === 'daily') return
     clearAllTimers()
-    setPhase('playing')
-    setCurrentRoundIndex(0)
-    setScore(0)
-    setInputValue('')
-    setLastResult(null)
     setHistory([])
-    setCircleStatuses(buildStatusMap(puzzle.rounds[0], 'idle'))
-  }, [clearAllTimers, mode, puzzle.rounds])
+    setScore(0)
+    initializeRoundState(puzzle.rounds[0], 0, true)
+  }, [clearAllTimers, initializeRoundState, mode, puzzle.rounds])
 
   return {
     mode,
@@ -428,10 +846,15 @@ export function useGameState(
     currentRound,
     totalRounds: puzzle.rounds.length,
     score,
+    readInRemainingMs,
+    roundRemainingMs,
+    roundElapsedMs,
+    totalElapsedMs,
     inputValue,
     setInputValue,
     circleStatuses,
     lastResult,
+    retryNotice,
     history,
     stats,
     submitGuess,

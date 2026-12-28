@@ -13,6 +13,8 @@ export const DEFAULT_PLAYER_STATS: PlayerStats = {
   lastCompletedDateKey: null,
 }
 
+const DEFAULT_ROUND_REMAINING_MS = 25_000
+
 export function loadDailyState(
   todayDateKey: string,
   totalRounds: number,
@@ -46,7 +48,32 @@ export function loadDailyState(
     }
 
     const safePhase: PersistedDailyState['phase'] =
-      parsed.phase === 'round_result' || parsed.phase === 'game_over' ? parsed.phase : 'playing'
+      parsed.phase === 'round_result' ||
+      parsed.phase === 'game_over' ||
+      parsed.phase === 'playing' ||
+      parsed.phase === 'read_in'
+        ? parsed.phase
+        : 'read_in'
+
+    const roundRemainingMs =
+      typeof parsed.roundRemainingMs === 'number' &&
+      Number.isFinite(parsed.roundRemainingMs)
+        ? Math.min(DEFAULT_ROUND_REMAINING_MS, Math.max(0, parsed.roundRemainingMs))
+        : DEFAULT_ROUND_REMAINING_MS
+
+    const roundElapsedMs =
+      typeof parsed.roundElapsedMs === 'number' &&
+      Number.isFinite(parsed.roundElapsedMs) &&
+      parsed.roundElapsedMs >= 0
+        ? Math.min(DEFAULT_ROUND_REMAINING_MS, parsed.roundElapsedMs)
+        : Math.max(0, DEFAULT_ROUND_REMAINING_MS - roundRemainingMs)
+
+    const totalElapsedMs =
+      typeof parsed.totalElapsedMs === 'number' &&
+      Number.isFinite(parsed.totalElapsedMs) &&
+      parsed.totalElapsedMs >= 0
+        ? parsed.totalElapsedMs
+        : 0
 
     return {
       dateKey: parsed.dateKey,
@@ -55,6 +82,9 @@ export function loadDailyState(
       phase: safePhase,
       currentRoundIndex: parsed.currentRoundIndex,
       score: parsed.score,
+      roundRemainingMs,
+      roundElapsedMs,
+      totalElapsedMs,
       circleStatuses: parsed.circleStatuses,
       lastResult: parsed.lastResult ?? null,
       history: parsed.history,

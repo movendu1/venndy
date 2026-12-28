@@ -1,4 +1,12 @@
-export type GamePhase = 'playing' | 'evaluating' | 'round_result' | 'game_over'
+export type GamePhase = 'read_in' | 'playing' | 'evaluating' | 'round_result' | 'game_over'
+
+export interface RetryNotice {
+  id: number
+  guess: string
+  reason: string
+  failedLabels: string[]
+  isOfflineFallback?: boolean
+}
 
 export type GameMode = 'daily' | 'practice'
 
@@ -66,6 +74,9 @@ export interface RoundResult {
   rarity?: number
   pointsEarned: number
   vaultBonus?: number
+  quickDrawBonus?: number
+  elapsedMs?: number
+  timedOut?: boolean
   circleResults: CircleCheckResult[]
   feedbackMessage: string
   source?: ValidationSource
@@ -79,6 +90,9 @@ export interface PersistedDailyState {
   phase: Exclude<GamePhase, 'evaluating'>
   currentRoundIndex: number
   score: number
+  roundRemainingMs: number
+  roundElapsedMs: number
+  totalElapsedMs: number
   circleStatuses: Record<string, CircleStatus>
   lastResult: RoundResult | null
   history: RoundResult[]

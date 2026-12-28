@@ -9,13 +9,15 @@ import {
   WifiOff,
   XCircle,
 } from 'lucide-react'
-import type { GamePhase, PuzzleRound, RoundResult } from '../types/game'
+import type { GamePhase, PuzzleRound, RetryNotice, RoundResult } from '../types/game'
 
 interface BottomBarProps {
   round: PuzzleRound
   totalRounds: number
   phase: GamePhase
   inputValue: string
+  readInRemainingMs?: number
+  retryNotice: RetryNotice | null
   onInputChange: (value: string) => void
   onSubmit: () => void
   onNextRound: () => void
@@ -81,6 +83,8 @@ export function BottomBar({
   totalRounds,
   phase,
   inputValue,
+  readInRemainingMs = 0,
+  retryNotice,
   onInputChange,
   onSubmit,
   onNextRound,
@@ -95,7 +99,7 @@ export function BottomBar({
     } else if (phase === 'round_result') {
       nextButtonRef.current?.focus()
     }
-  }, [phase, round.roundNumber])
+  }, [phase, round.roundNumber, retryNotice?.id])
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
@@ -103,9 +107,15 @@ export function BottomBar({
     onSubmit()
   }
 
+  const isReadIn = phase === 'read_in'
   const isEvaluating = phase === 'evaluating'
   const isResult = phase === 'round_result' && lastResult !== null
+  const isRetryVisible = phase === 'playing' && retryNotice !== null
   const isLastRound = round.roundNumber === totalRounds
+  const readInSeconds = Math.max(1, Math.ceil(readInRemainingMs / 1000))
+
+  const sampleValidAnswer =
+    round.validAnswers.find((a) => !a.isHivemind)?.canonical ?? round.validAnswers[0]?.canonical
 
   return (
     <section
@@ -122,9 +132,11 @@ export function BottomBar({
             onChange={(e) => onInputChange(e.target.value)}
             disabled={phase !== 'playing'}
             placeholder={
-              round.layout === 'vault'
-                ? 'Inside all 3, not the exclusion...'
-                : 'Name an answer...'
+              isReadIn
+                ? `Read the circles (${readInSeconds})...`
+                : round.layout === 'vault'
+                  ? 'Inside all 3, not the exclusion...'
+                  : 'Name an answer...'
             }
             aria-label="Your answer"
             autoComplete="off"
@@ -152,10 +164,56 @@ export function BottomBar({
         </button>
       </form>
 
-      {/* Editorial Feedback Clipping (shown only on round_result; zero idle helper clutter) */}
+      {/* Interactive Krillion Retry Feedback Clipping (while active countdown continues) */}
+      {isRetryVisible && retryNotice && (
+        <motion.div
+          key={`retry-${retryNotice.id}`}
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.16, ease: 'easeOut' }}
+          role="status"
+          aria-live="polite"
+          className="rounded-[3px] bg-[#FFFDF8] border-2 border-[#B91C1C] shadow-[3px_3px_0_#141413] px-3.5 py-2.5 flex flex-col gap-2"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0">
+              <XCircle className="h-4 w-4 mt-0.5 shrink-0 text-[#B91C1C]" />
+              <p className="text-xs sm:text-sm font-medium leading-snug text-[#141413]">
+                <span className="font-bold text-[#B91C1C]">
+                  Missed &ldquo;{retryNotice.guess}&rdquo;:
+                </span>{' '}
+                {retryNotice.reason}{' '}
+                <span className="font-semibold text-[#141413]">Try again!</span>
+              </p>
+            </div>
+            {retryNotice.isOfflineFallback && (
+              <span className="inline-flex items-center gap-1 shrink-0 rounded-[2px] border border-[#141413] bg-[#F5F0E6] px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-[#57534E]">
+                <WifiOff className="h-3 w-3" />
+                <span>Offline Judge</span>
+              </span>
+            )}
+          </div>
+
+          {retryNotice.failedLabels.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pl-6">
+              {retryNotice.failedLabels.map((label) => (
+                <span
+                  key={label}
+                  className="inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 text-[11px] font-medium border bg-[#B91C1C]/10 border-[#B91C1C] text-[#B91C1C]"
+                >
+                  <span className="font-bold">✕</span>
+                  <span>{label}</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </motion.div>
+      )}
+
+      {/* Editorial Final Round Feedback Clipping (shown only on round_result) */}
       {isResult && lastResult && (
         <motion.div
-          key={`result-${round.roundNumber}-${lastResult.normalizedInput}`}
+          key={`result-${round.roundNumber}-${lastResult.normalizedInput || 'timeout'}`}
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.2, ease: 'easeOut' }}
@@ -163,8 +221,8 @@ export function BottomBar({
           aria-live="polite"
           className="rounded-[3px] bg-[#FFFDF8] border-2 border-[#141413] shadow-[3px_3px_0_#141413] px-4 py-3.5 flex flex-col gap-3"
         >
-          <div className="flex flex-wrap items-start justify-between gap-2.5">
-            <div className="flex items-start gap-2 min-w-0 flex-1">
+          <div className="flex flex-col gap-2">
+            <div className="flex items-start gap-2 min-w-0">
               {!lastResult.isValid ? (
                 <XCircle className="h-4 w-4 mt-0.5 shrink-0 text-[#B91C1C]" />
               ) : lastResult.isHivemind ? (
@@ -177,11 +235,17 @@ export function BottomBar({
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 shrink-0 ml-auto">
+            <div className="flex flex-wrap items-center gap-1.5">
               {lastResult.isOfflineFallback && (
                 <span className="inline-flex items-center gap-1 rounded-[2px] border-[1.5px] border-[#141413] bg-[#F5F0E6] px-2 py-0.5 font-mono-tabular text-[11px] font-semibold text-[#57534E]">
                   <WifiOff className="h-3 w-3" />
                   <span>Offline Judge</span>
+                </span>
+              )}
+
+              {lastResult.timedOut && sampleValidAnswer && (
+                <span className="rounded-[2px] border-[1.5px] border-[#141413] bg-[#F5F0E6] px-2 py-0.5 font-mono-tabular text-[11px] font-semibold text-[#141413]">
+                  Example: {sampleValidAnswer}
                 </span>
               )}
 
@@ -211,6 +275,17 @@ export function BottomBar({
                 <span className="rounded-[2px] border-[1.5px] border-[#141413] bg-[#2563EB]/15 px-2 py-0.5 font-mono-tabular text-[11px] font-bold text-[#1D4ED8]">
                   Vault +{lastResult.vaultBonus}
                 </span>
+              )}
+
+              {lastResult.quickDrawBonus && lastResult.quickDrawBonus > 0 && (
+                <motion.span
+                  initial={{ scale: 0.75, rotate: -4, opacity: 0 }}
+                  animate={{ scale: 1, rotate: 0, opacity: 1 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 20 }}
+                  className="rounded-[2px] border-[1.5px] border-[#141413] bg-[#D97706]/20 px-2 py-0.5 font-mono-tabular text-[11px] font-bold text-[#92400E]"
+                >
+                  ⚡ FAST +{lastResult.quickDrawBonus}
+                </motion.span>
               )}
 
               <span

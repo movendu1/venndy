@@ -5,6 +5,7 @@ interface VennDiagramProps {
   round: PuzzleRound
   phase: GamePhase
   inputValue: string
+  readInRemainingMs?: number
   circleStatuses: Record<string, CircleStatus>
   lastResult: RoundResult | null
 }
@@ -125,7 +126,7 @@ function getLayoutGeometry(layout: PuzzleRound['layout']): LayoutGeometry {
         cx: 250,
         cy: 290,
         r: 132,
-        labelX: 182,
+        labelX: 190,
         labelY: 332,
         baseFill: '#E11D48',
         baseOpacity: 0.28,
@@ -134,7 +135,7 @@ function getLayoutGeometry(layout: PuzzleRound['layout']): LayoutGeometry {
         cx: 430,
         cy: 290,
         r: 132,
-        labelX: 498,
+        labelX: 490,
         labelY: 332,
         baseFill: '#D97706',
         baseOpacity: 0.3,
@@ -458,6 +459,7 @@ export function VennDiagram({
   round,
   phase,
   inputValue,
+  readInRemainingMs = 0,
   circleStatuses,
   lastResult,
 }: VennDiagramProps) {
@@ -470,6 +472,8 @@ export function VennDiagram({
     phase === 'playing' || phase === 'evaluating'
       ? Math.min(inputValue.trim().length / 16, 1)
       : 0
+
+  const readInSeconds = Math.max(1, Math.ceil(readInRemainingMs / 1000))
 
   const antiStyle = getAntiCirclePresentation(antiStatus)
 
@@ -612,7 +616,41 @@ export function VennDiagram({
             <CelebrationBurst key={`burst-${round.roundNumber}-${lastResult.normalizedInput}`} />
           )}
 
-          {phase === 'round_result' && lastResult && clippedGuess ? (
+          {phase === 'read_in' ? (
+            <motion.g
+              key={`read-in-${round.id}-${readInSeconds}`}
+              initial={{ scale: 0.92, opacity: 0.7 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ duration: 0.16, ease: 'easeOut' }}
+            >
+              <rect x={-71} y={-15} width={148} height={34} rx={2} fill="#141413" />
+              <rect
+                x={-74}
+                y={-18}
+                width={148}
+                height={34}
+                rx={2}
+                fill="#FFFDF8"
+                stroke="#141413"
+                strokeWidth={2}
+              />
+              <text
+                y={-1}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fontSize={12}
+                fontWeight={700}
+                letterSpacing="0.06em"
+                style={{ fontFamily: "'IBM Plex Mono', monospace" }}
+                fill="#141413"
+              >
+                GET READY:{' '}
+                <tspan fill="#2563EB" fontWeight={800}>
+                  {readInSeconds}
+                </tspan>
+              </text>
+            </motion.g>
+          ) : phase === 'round_result' && lastResult && clippedGuess ? (
             <motion.g
               initial={{ scale: 0.8, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}

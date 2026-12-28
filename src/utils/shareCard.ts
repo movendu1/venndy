@@ -7,7 +7,29 @@ export interface ShareCardInput {
   history: RoundResult[]
   score: number
   streak: number
+  totalElapsedMs?: number
   isPractice?: boolean
+}
+
+export function formatClockMMSS(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000))
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+}
+
+export function formatCountdownMMSS(ms: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(ms / 1000))
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+}
+
+export function formatDurationHuman(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000))
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return `${minutes}m ${seconds}s`
 }
 
 function getRoundEmojiRow(result: RoundResult): string {
@@ -63,6 +85,7 @@ export function formatShareCard({
   history,
   score,
   streak,
+  totalElapsedMs,
   isPractice = false,
 }: ShareCardInput): string {
   const header = isPractice
@@ -73,9 +96,10 @@ export function formatShareCard({
     (result) => `R${result.roundNumber}: ${getRoundEmojiRow(result)}${getRoundSuffix(result)}`,
   )
 
+  const timePart = totalElapsedMs !== undefined ? ` | ⏱️ ${formatDurationHuman(totalElapsedMs)}` : ''
   const footer = isPractice
-    ? `Score: ${score.toLocaleString()}`
-    : `Score: ${score.toLocaleString()} | Streak: ${streak}🔥`
+    ? `Score: ${score.toLocaleString()}${timePart}`
+    : `Score: ${score.toLocaleString()} | Streak: ${streak}🔥${timePart}`
 
   return [header, ...rows, footer].join('\n')
 }

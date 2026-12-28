@@ -19,10 +19,15 @@ export function App() {
     currentRound,
     totalRounds,
     score,
+    readInRemainingMs,
+    roundRemainingMs,
+    roundElapsedMs,
+    totalElapsedMs,
     inputValue,
     setInputValue,
     circleStatuses,
     lastResult,
+    retryNotice,
     history,
     stats,
     submitGuess,
@@ -55,9 +60,14 @@ export function App() {
           <TopBar
             mode={mode}
             puzzleNumber={puzzleNumber}
+            phase={phase}
             currentRoundIndex={currentRoundIndex}
             totalRounds={totalRounds}
             score={score}
+            readInRemainingMs={readInRemainingMs}
+            roundRemainingMs={roundRemainingMs}
+            roundElapsedMs={roundElapsedMs}
+            totalElapsedMs={totalElapsedMs}
             history={history}
             isGameOver={isGameOver}
             isMuted={isMuted}
@@ -75,6 +85,7 @@ export function App() {
               puzzleLabel={puzzle.dateLabel}
               score={score}
               streak={stats.currentStreak}
+              totalElapsedMs={totalElapsedMs}
               countdown={countdown}
               history={history}
               onStartPractice={startPracticeMode}
@@ -85,6 +96,7 @@ export function App() {
               round={currentRound}
               phase={phase}
               inputValue={inputValue}
+              readInRemainingMs={readInRemainingMs}
               circleStatuses={circleStatuses}
               lastResult={lastResult}
             />
@@ -99,6 +111,8 @@ export function App() {
               totalRounds={totalRounds}
               phase={phase}
               inputValue={inputValue}
+              readInRemainingMs={readInRemainingMs}
+              retryNotice={retryNotice}
               onInputChange={setInputValue}
               onSubmit={() => submitGuess()}
               onNextRound={nextRound}

@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { GameMode, RoundResult } from '../types/game'
-import { formatShareCard } from '../utils/shareCard'
+import { formatDurationHuman, formatShareCard } from '../utils/shareCard'
 
 interface GameSummaryProps {
   mode: GameMode
@@ -19,6 +19,7 @@ interface GameSummaryProps {
   puzzleLabel: string
   score: number
   streak: number
+  totalElapsedMs: number
   countdown: string
   history: RoundResult[]
   onStartPractice: () => void
@@ -56,6 +57,7 @@ export function GameSummary({
   puzzleLabel,
   score,
   streak,
+  totalElapsedMs,
   countdown,
   history,
   onStartPractice,
@@ -84,6 +86,7 @@ export function GameSummary({
       history,
       score,
       streak,
+      totalElapsedMs,
       isPractice: mode === 'practice',
     })
 
@@ -139,6 +142,10 @@ export function GameSummary({
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs">
             <span className="rounded-[2px] border-[1.5px] border-[#141413] bg-[#F5F0E6] px-2.5 py-1 font-mono-tabular font-semibold text-[#141413]">
               {validCount} / {history.length} solved
+            </span>
+
+            <span className="rounded-[2px] border-[1.5px] border-[#141413] bg-[#F5F0E6] px-2.5 py-1 font-mono-tabular font-semibold text-[#141413]">
+              ⏱️ {formatDurationHuman(totalElapsedMs)}
             </span>
 
             {bestDive && bestDive.rarity !== undefined && (

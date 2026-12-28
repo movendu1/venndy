@@ -133,6 +133,32 @@ function playTone(
 }
 
 /**
+ * Soft editorial clock tick for the final 5 seconds of a round countdown.
+ */
+export function playTimerTick(): void {
+  if (mutedState) return
+
+  const ctx = getAudioContext()
+  if (!ctx) return
+
+  try {
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {})
+    }
+    playTone(ctx, {
+      freq: 880,
+      endFreq: 420,
+      type: 'triangle',
+      duration: 0.042,
+      gainPeak: 0.045,
+      lowpassHz: 1800,
+    })
+  } catch {
+    // Ignore synth errors
+  }
+}
+
+/**
  * Rising harmonic chime for each sequentially locked circle.
  */
 export function playCircleLock(index: number): void {

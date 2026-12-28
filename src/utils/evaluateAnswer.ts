@@ -131,7 +131,6 @@ function matchesExactEntry(lookupKey: string, canonical: string, aliases: string
 }
 
 function bestFuzzyDistance(lookupKey: string, canonical: string, aliases: string[]): number | null {
-  // Prevent tiny words (<4 chars) from matching longer dictionary words via fuzzy edits
   if (lookupKey.length < 4) return null
 
   let bestDistance: number | null = null
@@ -192,6 +191,7 @@ function buildValidResult(
   normalizedInput: string,
   entry: ValidAnswer,
   source: 'tier1' | 'tier1-fuzzy',
+  roundDurationMs?: number,
 ): RoundResult {
   const allCircleIds = new Set<string>(round.circles.map((c) => c.id))
   if (round.antiCircle) {
@@ -204,6 +204,7 @@ function buildValidResult(
     isHivemind,
     rarity: entry.rarity,
     isVaultRound: round.layout === 'vault',
+    roundDurationMs,
   })
 
   const feedbackMessage = isHivemind
@@ -221,6 +222,8 @@ function buildValidResult(
     rarity: entry.rarity,
     pointsEarned: score.totalPoints,
     vaultBonus: score.vaultBonus > 0 ? score.vaultBonus : undefined,
+    quickDrawBonus: score.quickDrawBonus > 0 ? score.quickDrawBonus : undefined,
+    elapsedMs: roundDurationMs,
     circleResults: buildCircleResults(round, allCircleIds),
     feedbackMessage,
     source,
@@ -233,6 +236,7 @@ function buildNearMissResult(
   normalizedInput: string,
   entry: NearMissAnswer,
   source: 'tier1' | 'tier1-fuzzy',
+  roundDurationMs?: number,
 ): RoundResult {
   return {
     roundNumber: round.roundNumber,
@@ -243,6 +247,7 @@ function buildNearMissResult(
     isValid: false,
     isHivemind: false,
     pointsEarned: 0,
+    elapsedMs: roundDurationMs,
     circleResults: buildCircleResults(round, new Set(entry.passedCircleIds)),
     feedbackMessage: entry.reason,
     source,
@@ -251,12 +256,15 @@ function buildNearMissResult(
 
 /**
  * Tier 1 instant local evaluation:
- * 1. Runtime sessionStorage cache (from prior Tier 2 verdicts)
+ * 1. Runtime sessionStorage cache (re-applying current Quick-Draw timing)
  * 2. Exact canonical / alias match (validAnswers then nearMisses)
  * 3. Levenshtein fuzzy match (1 typo for 5–7 chars, 2 typos for 8+ chars)
- * Returns null on a Tier 1 miss so the caller can invoke Tier 2 (/api/judge).
  */
-export function evaluateTier1(round: PuzzleRound, rawInput: string): RoundResult | null {
+export function evaluateTier1(
+  round: PuzzleRound,
+  rawInput: string,
+  roundDurationMs?: number,
+): RoundResult | null {
   hydrateRuntimeCache()
 
   const normalizedInput = normalizeInput(rawInput)
@@ -265,39 +273,70 @@ export function evaluateTier1(round: PuzzleRound, rawInput: string): RoundResult
 
   const cached = runtimeCache.get(cacheKey)
   if (cached) {
+    const score = calculateRoundScore({
+      isValid: cached.isValid,
+      isHivemind: cached.isHivemind,
+      rarity: cached.rarity,
+      isVaultRound: round.layout === 'vault',
+      roundDurationMs,
+    })
+
     return {
       ...cached,
       rawInput,
       normalizedInput,
+      pointsEarned: score.totalPoints,
+      vaultBonus: score.vaultBonus > 0 ? score.vaultBonus : undefined,
+      quickDrawBonus: score.quickDrawBonus > 0 ? score.quickDrawBonus : undefined,
+      elapsedMs: roundDurationMs,
       source: 'tier2-cache',
     }
   }
 
-  // Exact match checks run before fuzzy checks so short exact near-misses never fuzzy-match valid words
   const exactValid = round.validAnswers.find((entry) =>
     matchesExactEntry(lookupKey, entry.canonical, entry.aliases),
   )
   if (exactValid) {
-    return buildValidResult(round, rawInput, normalizedInput, exactValid, 'tier1')
+    return buildValidResult(round, rawInput, normalizedInput, exactValid, 'tier1', roundDurationMs)
   }
 
   const exactNearMiss = round.nearMisses.find((entry) =>
     matchesExactEntry(lookupKey, entry.canonical, entry.aliases),
   )
   if (exactNearMiss) {
-    return buildNearMissResult(round, rawInput, normalizedInput, exactNearMiss, 'tier1')
+    return buildNearMissResult(
+      round,
+      rawInput,
+      normalizedInput,
+      exactNearMiss,
+      'tier1',
+      roundDurationMs,
+    )
   }
 
-  // Fuzzy Levenshtein checks (pick closest match across valid answers & near misses)
   const fuzzyValid = findBestFuzzyMatch(lookupKey, round.validAnswers)
   const fuzzyNearMiss = findBestFuzzyMatch(lookupKey, round.nearMisses)
 
   if (fuzzyValid && (!fuzzyNearMiss || fuzzyValid.distance <= fuzzyNearMiss.distance)) {
-    return buildValidResult(round, rawInput, normalizedInput, fuzzyValid.entry, 'tier1-fuzzy')
+    return buildValidResult(
+      round,
+      rawInput,
+      normalizedInput,
+      fuzzyValid.entry,
+      'tier1-fuzzy',
+      roundDurationMs,
+    )
   }
 
   if (fuzzyNearMiss) {
-    return buildNearMissResult(round, rawInput, normalizedInput, fuzzyNearMiss.entry, 'tier1-fuzzy')
+    return buildNearMissResult(
+      round,
+      rawInput,
+      normalizedInput,
+      fuzzyNearMiss.entry,
+      'tier1-fuzzy',
+      roundDurationMs,
+    )
   }
 
   return null
@@ -320,6 +359,7 @@ export function buildTier2RoundResult(
   round: PuzzleRound,
   rawInput: string,
   verdict: JudgeVerdict,
+  roundDurationMs?: number,
 ): RoundResult {
   const normalizedInput = normalizeInput(rawInput)
   const circleResults: CircleCheckResult[] = round.circles.map((circle, idx) => ({
@@ -348,6 +388,7 @@ export function buildTier2RoundResult(
     isHivemind,
     rarity: displayRarity,
     isVaultRound: round.layout === 'vault',
+    roundDurationMs,
   })
 
   return {
@@ -361,6 +402,8 @@ export function buildTier2RoundResult(
     rarity: isValid ? displayRarity : undefined,
     pointsEarned: score.totalPoints,
     vaultBonus: score.vaultBonus > 0 ? score.vaultBonus : undefined,
+    quickDrawBonus: score.quickDrawBonus > 0 ? score.quickDrawBonus : undefined,
+    elapsedMs: roundDurationMs,
     circleResults,
     feedbackMessage: verdict.snarkyReason,
     source: 'tier2',
@@ -371,7 +414,11 @@ export function buildTier2RoundResult(
 /**
  * Graceful offline fallback when Tier 2 is unavailable, unconfigured, or timed out.
  */
-export function buildOfflineFallbackResult(round: PuzzleRound, rawInput: string): RoundResult {
+export function buildOfflineFallbackResult(
+  round: PuzzleRound,
+  rawInput: string,
+  roundDurationMs?: number,
+): RoundResult {
   return {
     roundNumber: round.roundNumber,
     roundTitle: round.title,
@@ -380,6 +427,7 @@ export function buildOfflineFallbackResult(round: PuzzleRound, rawInput: string)
     isValid: false,
     isHivemind: false,
     pointsEarned: 0,
+    elapsedMs: roundDurationMs,
     circleResults: buildCircleResults(round, new Set()),
     feedbackMessage: round.fallbackReason,
     source: 'offline',
@@ -390,6 +438,13 @@ export function buildOfflineFallbackResult(round: PuzzleRound, rawInput: string)
 /**
  * Synchronous local evaluator combining Tier 1 cache/fuzzy checks with offline fallback.
  */
-export function evaluateRoundAnswer(round: PuzzleRound, rawInput: string): RoundResult {
-  return evaluateTier1(round, rawInput) ?? buildOfflineFallbackResult(round, rawInput)
+export function evaluateRoundAnswer(
+  round: PuzzleRound,
+  rawInput: string,
+  roundDurationMs?: number,
+): RoundResult {
+  return (
+    evaluateTier1(round, rawInput, roundDurationMs) ??
+    buildOfflineFallbackResult(round, rawInput, roundDurationMs)
+  )
 }
