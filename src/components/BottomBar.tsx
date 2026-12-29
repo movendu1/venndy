@@ -6,6 +6,7 @@ import {
   CornerDownLeft,
   Loader2,
   Sparkles,
+  Users,
   WifiOff,
   XCircle,
 } from 'lucide-react'
@@ -18,6 +19,7 @@ interface BottomBarProps {
   inputValue: string
   readInRemainingMs?: number
   retryNotice: RetryNotice | null
+  isModalOpen?: boolean
   onInputChange: (value: string) => void
   onSubmit: () => void
   onNextRound: () => void
@@ -85,6 +87,7 @@ export function BottomBar({
   inputValue,
   readInRemainingMs = 0,
   retryNotice,
+  isModalOpen = false,
   onInputChange,
   onSubmit,
   onNextRound,
@@ -92,14 +95,33 @@ export function BottomBar({
 }: BottomBarProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const nextButtonRef = useRef<HTMLButtonElement>(null)
+  const resultEnteredAtRef = useRef<number>(0)
 
   useEffect(() => {
+    if (isModalOpen) return
+
     if (phase === 'playing') {
       inputRef.current?.focus()
     } else if (phase === 'round_result') {
+      resultEnteredAtRef.current = Date.now()
       nextButtonRef.current?.focus()
     }
-  }, [phase, round.roundNumber, retryNotice?.id])
+  }, [isModalOpen, phase, round.roundNumber, retryNotice?.id])
+
+  // Enter shortcut during round_result (guarded against held/submit double-fires)
+  useEffect(() => {
+    if (phase !== 'round_result' || isModalOpen) return
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Enter' || event.repeat) return
+      if (Date.now() - resultEnteredAtRef.current < 350) return
+      event.preventDefault()
+      onNextRound()
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isModalOpen, onNextRound, phase])
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
@@ -120,14 +142,15 @@ export function BottomBar({
   return (
     <section
       aria-label="Answer input and feedback"
-      className="w-full max-w-xl mx-auto px-4 sm:px-6 pb-6 pt-2 flex flex-col gap-3"
+      className="w-full max-w-xl mx-auto px-4 sm:px-6 pt-2 pb-[calc(1.25rem+env(safe-area-inset-bottom))] flex flex-col gap-3"
     >
-      {/* Tactile Print Input + Solid-Ink Press Button */}
+      {/* Tactile Print Input + Solid-Ink Press Button (text-base prevents iOS Safari auto-zoom) */}
       <form onSubmit={handleSubmit} className="flex items-stretch gap-2.5">
         <div className="relative flex-1">
           <input
             ref={inputRef}
             type="text"
+            maxLength={60}
             value={inputValue}
             onChange={(e) => onInputChange(e.target.value)}
             disabled={phase !== 'playing'}
@@ -141,14 +164,14 @@ export function BottomBar({
             aria-label="Your answer"
             autoComplete="off"
             spellCheck={false}
-            className="w-full rounded-[3px] bg-[#FFFDF8] border-2 border-[#141413] px-4 py-3 text-sm sm:text-base font-medium text-[#141413] placeholder:text-[#78716C] shadow-[3px_3px_0_#141413] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/35 disabled:bg-[#EBE4D6] disabled:text-[#57534E] disabled:cursor-not-allowed transition-colors"
+            className="w-full rounded-[3px] bg-[#FFFDF8] border-2 border-[#141413] px-4 py-3 text-base font-medium text-[#141413] placeholder:text-[#78716C] shadow-[3px_3px_0_#141413] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/35 disabled:bg-[#EBE4D6] disabled:text-[#57534E] disabled:cursor-not-allowed transition-colors"
           />
         </div>
 
         <button
           type="submit"
           disabled={phase !== 'playing' || !inputValue.trim()}
-          className="inline-flex items-center justify-center gap-1.5 rounded-[3px] bg-[#141413] text-[#FFFDF8] border-2 border-[#141413] px-4 sm:px-5 py-3 text-sm font-bold shadow-[3px_3px_0_#2563EB] hover:bg-[#222220] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0_#2563EB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] disabled:bg-[#E7E0D3] disabled:text-[#78716C] disabled:border-[#141413]/45 disabled:shadow-none disabled:translate-x-0 disabled:translate-y-0 disabled:cursor-not-allowed transition-all cursor-pointer"
+          className="inline-flex items-center justify-center gap-1.5 rounded-[3px] bg-[#141413] text-[#FFFDF8] border-2 border-[#141413] px-4 sm:px-5 py-3 text-sm sm:text-base font-bold shadow-[3px_3px_0_#2563EB] hover:bg-[#222220] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0_#2563EB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] disabled:bg-[#E7E0D3] disabled:text-[#78716C] disabled:border-[#141413]/45 disabled:shadow-none disabled:translate-x-0 disabled:translate-y-0 disabled:cursor-not-allowed transition-all cursor-pointer"
         >
           {isEvaluating ? (
             <>
@@ -269,6 +292,16 @@ export function BottomBar({
                   targetRarity={lastResult.rarity}
                   isHivemind={lastResult.isHivemind}
                 />
+              )}
+
+              {lastResult.crowdStats && lastResult.crowdStats.totalSubmissions >= 5 && (
+                <span className="inline-flex items-center gap-1 rounded-[2px] border-[1.5px] border-[#141413] bg-[#F5F0E6] px-2 py-0.5 font-mono-tabular text-[11px] font-medium text-[#57534E]">
+                  <Users className="h-3 w-3 text-[#141413]" />
+                  <span>
+                    Picked by {lastResult.crowdStats.answerCount} of{' '}
+                    {lastResult.crowdStats.totalSubmissions} players
+                  </span>
+                </span>
               )}
 
               {lastResult.vaultBonus && lastResult.vaultBonus > 0 && (

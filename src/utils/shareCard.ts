@@ -101,5 +101,13 @@ export function formatShareCard({
     ? `Score: ${score.toLocaleString()}${timePart}`
     : `Score: ${score.toLocaleString()} | Streak: ${streak}🔥${timePart}`
 
-  return [header, ...rows, footer].join('\n')
+  const shareUrl =
+    typeof window !== 'undefined' &&
+    typeof window.location?.origin === 'string' &&
+    window.location.origin &&
+    window.location.origin !== 'null'
+      ? window.location.origin
+      : 'https://venndive.vercel.app'
+
+  return [header, ...rows, footer, shareUrl].join('\n')
 }

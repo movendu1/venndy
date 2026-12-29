@@ -137,14 +137,25 @@ export interface UseGameStateReturn {
   resetGame: () => void
 }
 
+export interface UseGameStateOptions {
+  stepIntervalMs?: number
+  isPaused?: boolean
+}
+
 /**
  * Core state machine managing Daily Mode (localStorage persistence, refresh recovery,
  * daily lock & streak stats), Practice Mode, 3-second read-in, 25-second active countdown
- * (pausing on tab switch and evaluation), and interactive retry-on-invalid loop.
+ * (pausing on tab switch, modal open, and evaluation), and interactive retry-on-invalid loop.
  */
 export function useGameState(
-  stepIntervalMs: number = DEFAULT_STEP_INTERVAL_MS,
+  optionsOrStepMs: number | UseGameStateOptions = {},
 ): UseGameStateReturn {
+  const stepIntervalMs =
+    typeof optionsOrStepMs === 'number'
+      ? optionsOrStepMs
+      : (optionsOrStepMs.stepIntervalMs ?? DEFAULT_STEP_INTERVAL_MS)
+  const isPaused =
+    typeof optionsOrStepMs === 'number' ? false : Boolean(optionsOrStepMs.isPaused)
   const dailyMeta = useMemo(() => getDailyPuzzleSelection(DAILY_PUZZLES), [])
   const initialDailySave = useMemo(
     () => loadDailyState(dailyMeta.dateKey, dailyMeta.puzzle.rounds.length),
@@ -341,9 +352,9 @@ export function useGameState(
     return () => clearAllTimers()
   }, [clearAllTimers])
 
-  // 3-second read-in countdown before unlocking input (pauses when tab is hidden)
+  // 3-second read-in countdown before unlocking input (pauses on hidden tab or modal pause)
   useEffect(() => {
-    if (phase !== 'read_in') {
+    if (phase !== 'read_in' || isPaused) {
       return
     }
 
@@ -367,14 +378,18 @@ export function useGameState(
       }
     }, TIMER_TICK_MS)
 
+    const flushReadDelta = () => {
+      if (lastReadTick !== null) {
+        const delta = Math.max(0, Date.now() - lastReadTick)
+        const nextRead = Math.max(0, readInRemainingRef.current - delta)
+        readInRemainingRef.current = nextRead
+        setReadInRemainingMs(nextRead)
+      }
+    }
+
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        if (lastReadTick !== null) {
-          const delta = Math.max(0, Date.now() - lastReadTick)
-          const nextRead = Math.max(0, readInRemainingRef.current - delta)
-          readInRemainingRef.current = nextRead
-          setReadInRemainingMs(nextRead)
-        }
+        flushReadDelta()
         isVisibleRef.current = false
         lastReadTick = null
       } else {
@@ -385,14 +400,15 @@ export function useGameState(
 
     document.addEventListener('visibilitychange', handleVisibilityChange)
     return () => {
+      flushReadDelta()
       window.clearInterval(intervalId)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [phase])
+  }, [isPaused, phase])
 
-  // 25-second active countdown (ticks only while phase === 'playing' and tab is visible)
+  // 25-second active countdown (ticks only while phase === 'playing', unpaused, and tab visible)
   useEffect(() => {
-    if (phase !== 'playing') {
+    if (phase !== 'playing' || isPaused) {
       lastTickAtRef.current = null
       return
     }
@@ -428,11 +444,12 @@ export function useGameState(
 
     document.addEventListener('visibilitychange', handleVisibilityChange)
     return () => {
+      flushActiveElapsed()
       window.clearInterval(intervalId)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
       lastTickAtRef.current = null
     }
-  }, [expireCurrentRound, flushActiveElapsed, phase])
+  }, [expireCurrentRound, flushActiveElapsed, isPaused, phase])
 
   const persistedSecondsBucket = Math.floor(roundRemainingMs / 1000)
 

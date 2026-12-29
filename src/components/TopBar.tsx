@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion'
-import { BarChart3, Volume2, VolumeX, Zap } from 'lucide-react'
+import { BarChart3, HelpCircle, Volume2, VolumeX, Zap } from 'lucide-react'
 import {
   ACTIVE_ROUND_DURATION_MS,
   READ_IN_DURATION_MS,
@@ -25,6 +25,7 @@ interface TopBarProps {
   isMuted: boolean
   onToggleMute: () => void
   onOpenStats: () => void
+  onOpenHowTo: () => void
 }
 
 export function TopBar({
@@ -43,6 +44,7 @@ export function TopBar({
   isMuted,
   onToggleMute,
   onOpenStats,
+  onOpenHowTo,
 }: TopBarProps) {
   const isReadIn = phase === 'read_in'
   const isUrgent =
@@ -182,6 +184,16 @@ export function TopBar({
               {score.toLocaleString()}
             </span>
           </div>
+
+          <button
+            type="button"
+            onClick={onOpenHowTo}
+            aria-label="How to play"
+            title="How to play"
+            className="inline-flex items-center justify-center p-1 text-[#141413] hover:text-[#2563EB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] transition-colors cursor-pointer"
+          >
+            <HelpCircle className="h-[18px] w-[18px]" strokeWidth={2} />
+          </button>
 
           <button
             type="button"

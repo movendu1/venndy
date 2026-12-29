@@ -1,13 +1,19 @@
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { JudgeApiResponse, JudgeRequest, JudgeVerdict } from '../src/types/game'
+import type { CrowdStats, JudgeApiResponse, JudgeRequest, JudgeVerdict } from '../src/types/game'
 
-const GEMINI_ENDPOINTS = [
-  'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
-  'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent',
-] as const
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash'
+const FALLBACK_GEMINI_MODEL = 'gemini-2.5-flash-lite'
 const PRIMARY_TIMEOUT_MS = 3200
 const FALLBACK_TIMEOUT_MS = 3200
+const REDIS_TIMEOUT_MS = 1500
+const RATELIMIT_TIMEOUT_MS = 1000
 const MAX_BODY_BYTES = 16 * 1024
+const MAX_GUESS_LENGTH = 60
+const VERDICT_TTL_SECONDS = 30 * 24 * 60 * 60 // 30 days
+const PRIOR_WEIGHT = 20
+const MAX_LRU_ENTRIES = 500
 
 const SYSTEM_PROMPT = `You are the crisp, dry-humored editorial fact judge for Venn Dive, a fast-paced Krillion-inspired daily intersection trivia game.
 Given a player's guess, an array of verifiable real-world circle constraints, and an optional antiConstraint ("EXCEPT: <antiConstraint>"), judge each constraint accurately and return strict JSON.
@@ -58,6 +64,130 @@ const RESPONSE_SCHEMA = {
   ],
 }
 
+export interface RedisLike {
+  get<TData = unknown>(key: string): Promise<TData | null>
+  set(key: string, value: unknown, opts?: { ex?: number }): Promise<unknown>
+  pipeline(): {
+    incr(key: string): unknown
+    exec<TResult extends unknown[] = unknown[]>(): Promise<TResult>
+  }
+}
+
+export interface JudgeOptions {
+  apiKey?: string
+  model?: string
+  redis?: RedisLike | null
+}
+
+const ratelimitEphemeralCache = new Map<string, number>()
+const memoryVerdictLru = new Map<string, JudgeVerdict>()
+
+function initRedisClient(): Redis | null {
+  const url = process.env.UPSTASH_REDIS_REST_URL?.trim()
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim()
+  if (!url || !token) return null
+  try {
+    return new Redis({ url, token })
+  } catch {
+    return null
+  }
+}
+
+function initRatelimitClient(redis: Redis | null): Ratelimit | null {
+  if (!redis) return null
+  try {
+    return new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(20, '60 s'),
+      ephemeralCache: ratelimitEphemeralCache,
+      timeout: RATELIMIT_TIMEOUT_MS,
+      analytics: false,
+      prefix: 'venn:ratelimit',
+    })
+  } catch {
+    return null
+  }
+}
+
+let sharedRedis: Redis | null = initRedisClient()
+let sharedRatelimit: Ratelimit | null = initRatelimitClient(sharedRedis)
+
+function resolveRedisClient(override?: RedisLike | null): RedisLike | null {
+  if (override !== undefined) return override
+  if (!sharedRedis && process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) {
+    sharedRedis = initRedisClient()
+    sharedRatelimit = initRatelimitClient(sharedRedis)
+  }
+  return sharedRedis
+}
+
+function resolveRatelimitClient(): Ratelimit | null {
+  if (!sharedRatelimit && resolveRedisClient()) {
+    sharedRatelimit = initRatelimitClient(sharedRedis)
+  }
+  return sharedRatelimit
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error('Redis timeout')), timeoutMs)
+      }),
+    ])
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId)
+  }
+}
+
+export function normalizeGuessForCache(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/^(?:a|an|the)\s+/i, '')
+    .trim()
+}
+
+export function blendCrowdRarity(
+  aiRarity: number,
+  answerCount: number,
+  totalSubmissions: number,
+): number {
+  const safeAi = Number.isFinite(aiRarity) ? aiRarity : 35
+  const safeCount = Math.max(0, Number.isFinite(answerCount) ? answerCount : 0)
+  const safeTotal = Math.max(0, Number.isFinite(totalSubmissions) ? totalSubmissions : 0)
+
+  const blended = ((PRIOR_WEIGHT * (safeAi / 100) + safeCount) / (PRIOR_WEIGHT + safeTotal)) * 100
+  return Math.min(95, Math.max(0.5, Math.round(blended * 10) / 10))
+}
+
+function getFromMemoryLru(key: string): JudgeVerdict | null {
+  const existing = memoryVerdictLru.get(key)
+  if (!existing) return null
+  memoryVerdictLru.delete(key)
+  memoryVerdictLru.set(key, existing)
+  return existing
+}
+
+function setInMemoryLru(key: string, value: JudgeVerdict): void {
+  if (memoryVerdictLru.has(key)) {
+    memoryVerdictLru.delete(key)
+  } else if (memoryVerdictLru.size >= MAX_LRU_ENTRIES) {
+    const oldestKey = memoryVerdictLru.keys().next().value
+    if (oldestKey !== undefined) {
+      memoryVerdictLru.delete(oldestKey)
+    }
+  }
+  memoryVerdictLru.set(key, value)
+}
+
+export function clearMemoryVerdictCache(): void {
+  memoryVerdictLru.clear()
+}
+
 function sanitizeVerdict(raw: Partial<JudgeVerdict>, request: JudgeRequest): JudgeVerdict {
   const circleResults = request.constraints.map((_, index) =>
     Boolean(Array.isArray(raw.circleResults) ? raw.circleResults[index] : false),
@@ -92,14 +222,111 @@ function sanitizeVerdict(raw: Partial<JudgeVerdict>, request: JudgeRequest): Jud
   }
 }
 
+function buildGeminiEndpoints(preferredModel?: string): string[] {
+  const rawModel = preferredModel?.trim() || process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL
+  const cleanPrimary = rawModel.replace(/[^a-zA-Z0-9._-]/g, '') || DEFAULT_GEMINI_MODEL
+  const models =
+    cleanPrimary === FALLBACK_GEMINI_MODEL
+      ? [cleanPrimary]
+      : [cleanPrimary, FALLBACK_GEMINI_MODEL]
+
+  return models.map(
+    (model) =>
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+  )
+}
+
+async function readCachedVerdict(
+  verdictKey: string,
+  redis: RedisLike | null,
+): Promise<JudgeVerdict | null> {
+  if (redis) {
+    try {
+      const cached = await withTimeout(redis.get<JudgeVerdict>(verdictKey), REDIS_TIMEOUT_MS)
+      if (cached && Array.isArray(cached.circleResults)) {
+        setInMemoryLru(verdictKey, cached)
+        return cached
+      }
+    } catch {
+      // Redis failed or timed out; fall back to in-memory LRU
+    }
+  }
+  return getFromMemoryLru(verdictKey)
+}
+
+async function writeCachedVerdict(
+  verdictKey: string,
+  verdict: JudgeVerdict,
+  redis: RedisLike | null,
+): Promise<void> {
+  setInMemoryLru(verdictKey, verdict)
+  if (!redis) return
+  try {
+    await withTimeout(
+      redis.set(verdictKey, verdict, { ex: VERDICT_TTL_SECONDS }),
+      REDIS_TIMEOUT_MS,
+    )
+  } catch {
+    // Graceful degradation when Redis is slow or unreachable
+  }
+}
+
+async function recordCrowdRarity(
+  roundId: string,
+  baseVerdict: JudgeVerdict,
+  redis: RedisLike | null,
+): Promise<{ blendedRarity: number; crowdStats?: CrowdStats }> {
+  const isValid =
+    baseVerdict.circleResults.every(Boolean) &&
+    (baseVerdict.antiCirclePassed === null || baseVerdict.antiCirclePassed)
+
+  if (!isValid || !redis) {
+    return { blendedRarity: baseVerdict.estimatedRarity }
+  }
+
+  const canonicalKey = baseVerdict.canonicalName.trim().toLowerCase()
+  const totalKey = `venn:round:${roundId}:total`
+  const ansKey = `venn:round:${roundId}:ans:${canonicalKey}`
+
+  try {
+    const pipeline = redis.pipeline()
+    pipeline.incr(totalKey)
+    pipeline.incr(ansKey)
+    const results = await withTimeout(pipeline.exec<[number, number]>(), REDIS_TIMEOUT_MS)
+
+    const totalSubmissions = Math.max(1, Number(results?.[0]) || 0)
+    const answerCount = Math.max(1, Number(results?.[1]) || 0)
+    const blendedRarity = blendCrowdRarity(
+      baseVerdict.estimatedRarity,
+      answerCount,
+      totalSubmissions,
+    )
+
+    return {
+      blendedRarity,
+      crowdStats: { answerCount, totalSubmissions },
+    }
+  } catch {
+    return { blendedRarity: baseVerdict.estimatedRarity }
+  }
+}
+
 export async function judgeGuess(
   request: JudgeRequest,
-  explicitApiKey?: string,
+  explicitApiKeyOrOptions?: string | JudgeOptions,
 ): Promise<JudgeApiResponse> {
+  const options: JudgeOptions =
+    typeof explicitApiKeyOrOptions === 'string'
+      ? { apiKey: explicitApiKeyOrOptions }
+      : (explicitApiKeyOrOptions ?? {})
+
+  const trimmedGuess = typeof request?.guess === 'string' ? request.guess.trim() : ''
   if (
     !request ||
-    typeof request.guess !== 'string' ||
-    !request.guess.trim() ||
+    typeof request.roundId !== 'string' ||
+    !request.roundId.trim() ||
+    !trimmedGuess ||
+    trimmedGuess.length > MAX_GUESS_LENGTH ||
     !Array.isArray(request.constraints) ||
     request.constraints.length === 0 ||
     request.constraints.length > 5
@@ -107,14 +334,31 @@ export async function judgeGuess(
     return { offline: true, reason: 'bad_request' }
   }
 
-  const apiKey = (explicitApiKey ?? process.env.GEMINI_API_KEY ?? '').trim()
+  const roundId = request.roundId.trim()
+  const normalizedGuess = normalizeGuessForCache(trimmedGuess)
+  const verdictKey = `venn:verdict:${roundId}:${normalizedGuess}`
+  const redis = resolveRedisClient(options.redis)
+
+  const cachedVerdict = await readCachedVerdict(verdictKey, redis)
+  if (cachedVerdict) {
+    const sanitizedCached = sanitizeVerdict(cachedVerdict, request)
+    const { blendedRarity, crowdStats } = await recordCrowdRarity(roundId, sanitizedCached, redis)
+    return {
+      offline: false,
+      ...sanitizedCached,
+      estimatedRarity: blendedRarity,
+      ...(crowdStats ? { crowdStats } : {}),
+    }
+  }
+
+  const apiKey = (options.apiKey ?? process.env.GEMINI_API_KEY ?? '').trim()
   if (!apiKey) {
     return { offline: true, reason: 'missing_key' }
   }
 
   const userPrompt = JSON.stringify({
-    roundId: request.roundId,
-    guess: request.guess.trim().slice(0, 120),
+    roundId,
+    guess: trimmedGuess,
     constraints: request.constraints,
     antiConstraint: request.antiConstraint ?? null,
   })
@@ -139,10 +383,11 @@ export async function judgeGuess(
     },
   })
 
+  const endpoints = buildGeminiEndpoints(options.model)
   let lastReason: 'api_error' | 'timeout' = 'api_error'
 
-  for (let i = 0; i < GEMINI_ENDPOINTS.length; i += 1) {
-    const endpoint = GEMINI_ENDPOINTS[i]
+  for (let i = 0; i < endpoints.length; i += 1) {
+    const endpoint = endpoints[i]
     const timeoutMs = i === 0 ? PRIMARY_TIMEOUT_MS : FALLBACK_TIMEOUT_MS
 
     try {
@@ -159,7 +404,7 @@ export async function judgeGuess(
       if (!response.ok) {
         lastReason = 'api_error'
         const retryable = response.status === 429 || response.status >= 500
-        if (retryable && i + 1 < GEMINI_ENDPOINTS.length) {
+        if (retryable && i + 1 < endpoints.length) {
           continue
         }
         return { offline: true, reason: 'api_error' }
@@ -180,11 +425,16 @@ export async function judgeGuess(
       }
 
       const parsed = JSON.parse(rawJsonText) as Partial<JudgeVerdict>
-      const verdict = sanitizeVerdict(parsed, request)
+      const baseVerdict = sanitizeVerdict(parsed, request)
+
+      await writeCachedVerdict(verdictKey, baseVerdict, redis)
+      const { blendedRarity, crowdStats } = await recordCrowdRarity(roundId, baseVerdict, redis)
 
       return {
         offline: false,
-        ...verdict,
+        ...baseVerdict,
+        estimatedRarity: blendedRarity,
+        ...(crowdStats ? { crowdStats } : {}),
       }
     } catch (error) {
       const errorName = (error as { name?: string } | null)?.name
@@ -197,6 +447,21 @@ export async function judgeGuess(
 }
 
 type NodeRequest = IncomingMessage & { body?: unknown }
+
+function extractClientIp(req: NodeRequest): string {
+  const forwarded = req.headers['x-forwarded-for']
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim()
+  }
+  if (Array.isArray(forwarded) && forwarded[0]) {
+    return forwarded[0].split(',')[0].trim()
+  }
+  const realIp = req.headers['x-real-ip']
+  if (typeof realIp === 'string' && realIp.trim()) {
+    return realIp.trim()
+  }
+  return req.socket?.remoteAddress || 'anonymous'
+}
 
 function readJsonBody(req: NodeRequest): Promise<unknown> {
   if (req.body !== undefined) {
@@ -255,12 +520,27 @@ export async function handleNodeRequest(
     return
   }
 
+  const ratelimit = resolveRatelimitClient()
+  if (ratelimit) {
+    try {
+      const ip = extractClientIp(req)
+      const limitCheck = await ratelimit.limit(ip)
+      if (!limitCheck.success) {
+        sendJson(res, 429, { offline: true, reason: 'rate_limit' })
+        return
+      }
+    } catch {
+      // Fail-open if Redis ratelimit fails or times out
+    }
+  }
+
   try {
     const parsed = (await readJsonBody(req)) as JudgeRequest
     const result = await judgeGuess(parsed, explicitApiKey)
-    sendJson(res, 200, result)
+    const statusCode = result.offline && result.reason === 'bad_request' ? 400 : 200
+    sendJson(res, statusCode, result)
   } catch {
-    sendJson(res, 200, { offline: true, reason: 'bad_request' })
+    sendJson(res, 400, { offline: true, reason: 'bad_request' })
   }
 }
 

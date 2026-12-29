@@ -1,15 +1,21 @@
+import { Analytics } from '@vercel/analytics/react'
 import { MotionConfig } from 'framer-motion'
 import { useCallback, useState } from 'react'
 import { BottomBar } from './components/BottomBar'
 import { GameSummary } from './components/GameSummary'
+import { HowToPlayModal } from './components/HowToPlayModal'
 import { StatsModal } from './components/StatsModal'
 import { TopBar } from './components/TopBar'
 import { VennDiagram } from './components/VennDiagram'
 import { useGameState } from './hooks/useGameState'
 import { useNextDiveCountdown } from './hooks/useNextDiveCountdown'
 import { isSoundMuted, toggleSoundMuted } from './utils/soundEngine'
+import { hasSeenHowToPlay, markHowToPlaySeen } from './utils/storage'
 
 export function App() {
+  const [isHowToOpen, setIsHowToOpen] = useState<boolean>(() => !hasSeenHowToPlay())
+  const [isStatsOpen, setIsStatsOpen] = useState(false)
+
   const {
     mode,
     puzzleNumber,
@@ -34,21 +40,25 @@ export function App() {
     nextRound,
     startPracticeMode,
     returnToDaily,
-  } = useGameState()
+  } = useGameState({ isPaused: isHowToOpen })
 
   const [isMuted, setIsMuted] = useState<boolean>(() => isSoundMuted())
-  const [isStatsOpen, setIsStatsOpen] = useState(false)
   const countdown = useNextDiveCountdown()
 
   const handleToggleMute = useCallback(() => {
     setIsMuted(toggleSoundMuted())
   }, [])
 
+  const handleCloseHowTo = useCallback(() => {
+    markHowToPlaySeen()
+    setIsHowToOpen(false)
+  }, [])
+
   const isGameOver = phase === 'game_over'
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-dvh w-full bg-[#F5F0E6] text-[#141413] relative overflow-x-hidden flex flex-col justify-between">
+      <div className="min-h-[100dvh] w-full bg-[#F5F0E6] text-[#141413] relative overflow-x-hidden flex flex-col justify-between">
         {/* Archival paper-grain texture overlay */}
         <div
           aria-hidden="true"
@@ -73,6 +83,7 @@ export function App() {
             isMuted={isMuted}
             onToggleMute={handleToggleMute}
             onOpenStats={() => setIsStatsOpen(true)}
+            onOpenHowTo={() => setIsHowToOpen(true)}
           />
         </div>
 
@@ -113,6 +124,7 @@ export function App() {
               inputValue={inputValue}
               readInRemainingMs={readInRemainingMs}
               retryNotice={retryNotice}
+              isModalOpen={isHowToOpen || isStatsOpen}
               onInputChange={setInputValue}
               onSubmit={() => submitGuess()}
               onNextRound={nextRound}
@@ -121,12 +133,16 @@ export function App() {
           </div>
         )}
 
+        <HowToPlayModal isOpen={isHowToOpen} onClose={handleCloseHowTo} />
+
         <StatsModal
           isOpen={isStatsOpen}
           onClose={() => setIsStatsOpen(false)}
           stats={stats}
           countdown={countdown}
         />
+
+        <Analytics />
       </div>
     </MotionConfig>
   )

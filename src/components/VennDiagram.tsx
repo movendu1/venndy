@@ -504,7 +504,7 @@ export function VennDiagram({
     >
       <svg
         viewBox="0 0 680 500"
-        className="w-full h-auto max-h-[58dvh] overflow-visible"
+        className="w-full h-auto max-h-[46dvh] sm:max-h-[56dvh] overflow-visible"
         role="img"
         aria-label={`Intersection constraints: ${round.circles.map((c) => c.label).join(', ')}${
           round.antiCircle ? `, EXCEPT ${round.antiCircle.label}` : ''

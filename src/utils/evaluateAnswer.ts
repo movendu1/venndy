@@ -400,6 +400,7 @@ export function buildTier2RoundResult(
     isValid,
     isHivemind,
     rarity: isValid ? displayRarity : undefined,
+    crowdStats: isValid ? verdict.crowdStats : undefined,
     pointsEarned: score.totalPoints,
     vaultBonus: score.vaultBonus > 0 ? score.vaultBonus : undefined,
     quickDrawBonus: score.quickDrawBonus > 0 ? score.quickDrawBonus : undefined,

@@ -3,6 +3,25 @@ import { getPreviousDateKey } from './dailySeed'
 
 export const DAILY_STATE_STORAGE_KEY = 'venn-dive-daily-state-v1'
 export const PLAYER_STATS_STORAGE_KEY = 'venn-dive-stats-v1'
+export const HOW_TO_SEEN_STORAGE_KEY = 'venn-dive-seen-howto-v1'
+
+export function hasSeenHowToPlay(): boolean {
+  if (typeof window === 'undefined') return true
+  try {
+    return window.localStorage.getItem(HOW_TO_SEEN_STORAGE_KEY) === 'true'
+  } catch {
+    return true
+  }
+}
+
+export function markHowToPlaySeen(): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(HOW_TO_SEEN_STORAGE_KEY, 'true')
+  } catch {
+    // Ignore storage quota or private browsing errors
+  }
+}
 
 export const DEFAULT_PLAYER_STATS: PlayerStats = {
   gamesPlayed: 0,

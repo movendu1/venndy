@@ -63,6 +63,11 @@ export interface CircleCheckResult {
   passed: boolean
 }
 
+export interface CrowdStats {
+  answerCount: number
+  totalSubmissions: number
+}
+
 export interface RoundResult {
   roundNumber: number
   roundTitle: string
@@ -72,6 +77,7 @@ export interface RoundResult {
   isValid: boolean
   isHivemind: boolean
   rarity?: number
+  crowdStats?: CrowdStats
   pointsEarned: number
   vaultBonus?: number
   quickDrawBonus?: number
@@ -121,8 +127,12 @@ export interface JudgeVerdict {
   estimatedRarity: number
   isHivemind: boolean
   snarkyReason: string
+  crowdStats?: CrowdStats
 }
 
 export type JudgeApiResponse =
   | ({ offline: false } & JudgeVerdict)
-  | { offline: true; reason: 'missing_key' | 'timeout' | 'api_error' | 'bad_request' }
+  | {
+      offline: true
+      reason: 'missing_key' | 'timeout' | 'api_error' | 'bad_request' | 'rate_limit'
+    }
